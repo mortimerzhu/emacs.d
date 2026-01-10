@@ -18,6 +18,10 @@
 (c-set-offset 'innamespace 0)
 (evil-define-key 'visual 'global (kbd "=") 'clang-format-region)
 
+(add-hook 'groovy-mode-hook
+          (lambda ()
+            (define-key groovy-mode-map (kbd "C-c C-r") 'org-store-link)))
+
 ;; Mac Only
 (defvar my-term-program "/bin/zsh")
 
@@ -136,7 +140,12 @@
          :unnarrowed t)
         ("r" "reference" plain "%?"
          :if-new
-         (file+head "reference/%<%Y%m%d%H%M%S>-${slug}.org" "#+title: ${title}\n")
+         (file+head "reference/%<%Y%m%d%H%M%S>-${slug}.org" "#+title: ${title}\n* 原文\n\n\n* 个人理解\n\n\n* 来源\n\n")
+         :immediate-finish t
+         :unnarrowed t)
+        ("s" "stock" plain "%?"
+         :if-new
+         (file+head "reference/%<%Y%m%d%H%M%S>-${slug}.org" "#+title: ${title}\n#+filetags: 股票\n* 原文\n\n\n* 个人理解\n\n\n* 来源\n\n")
          :immediate-finish t
          :unnarrowed t)
         ("i" "ai" plain "%?"
