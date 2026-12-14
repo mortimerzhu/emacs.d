@@ -512,6 +512,16 @@ ARG is ignored."
                                 regexp-search-ring))
 (setq session-initialize '(de-saveplace session places)) ; don't restore keys and menus
 (add-hook 'after-init-hook #'session-initialize)
+
+(defun my-session-add-lexical-binding-cookie ()
+  "Declare dynamic binding in the generated session file."
+  (save-excursion
+    (goto-char (point-min))
+    (when (looking-at ";;; -\\*- coding: [^;\n]+;\\( -\\*-\\)$")
+      (replace-match " lexical-binding: nil; -*-" t t nil 1))))
+
+(add-hook 'session-before-save-hook #'my-session-add-lexical-binding-cookie)
+
 ;; }}
 
 ;; {{ compile setup
