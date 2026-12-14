@@ -213,6 +213,8 @@
   "Ask elpa to install given PACKAGE with MIN-VERSION.
 If NO-REFRESH is nil, `package-refresh-contents' is called."
   (unless (package-installed-p package min-version)
+    ;; Emacs 31 can activate packages without loading package.el.
+    (require 'package)
     (unless (or (assoc package package-archive-contents) no-refresh)
       (message "Missing package: %s" package)
       (package-refresh-contents))
