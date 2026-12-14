@@ -1,16 +1,18 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
+;;; Code:
+
 ;; ;; {{ Solution 1: disable all vc backends
 ;; @see http://stackoverflow.com/questions/5748814/how-does-one-disable-vc-git-in-emacs
 ;; (setq vc-handled-backends nil)
 ;; }}
 
 ;; {{ Solution 2: if NO network mounted drive involved
-(setq vc-handled-backends '(Git SVN Hg))
+(setq vc-handled-backends '(Git SVN))
 ;; @see https://www.reddit.com/r/emacs/comments/4c0mi3/the_biggest_performance_improvement_to_emacs_ive/
 ;; open files faster but you can't check if file is version
 ;; controlled. other VCS functionality still works.
-(remove-hook 'find-file-hook 'vc-find-file-hook)
+(remove-hook 'find-file-hook #'vc-refresh-state)
 ;; }}
 
 ;; ;; {{ Solution 3: setup `vc-handled-backends' per project
@@ -20,7 +22,7 @@
 ;;   (interactive)
 ;;   (cond
 ;;     ((string-match (file-truename user-emacs-directory)
-;;                      (file-name-directory (buffer-file-name)))
+;;                      (file-name-directory buffer-file-name))
 ;;       (setq vc-handled-backends '(Git)))
 ;;     (t
 ;;       (setq vc-handled-backends nil))))
@@ -32,16 +34,15 @@
 
 ;; {{ git-gutter
 (with-eval-after-load 'git-gutter
-  (unless (fboundp 'global-display-line-numbers-mode)
+  (unless (fboundp #'global-display-line-numbers-mode)
     ;; git-gutter's workaround for linum-mode bug.
     ;; should not be used in `display-line-number-mode'
     (git-gutter:linum-setup))
 
   (setq git-gutter:update-interval 2)
-  ;; nobody use bzr
-  ;; I could be forced to use subversion or hg which has higher priority
+  ;; I could be forced to use subversion which has higher priority
   ;; Please note my $HOME directory is under git control
-  (setq git-gutter:handled-backends '(svn hg git))
+  (setq git-gutter:handled-backends '(svn git))
   (setq git-gutter:disabled-modes
         '(asm-mode
           org-mode
@@ -52,7 +53,7 @@
 (defun my-git-gutter-reset-to-head-parent()
   "Reset gutter to HEAD^.  Support Subversion and Git."
   (interactive)
-  (let* ((filename (buffer-file-name))
+  (let* ((filename buffer-file-name)
          (cmd (concat "git --no-pager log --oneline -n1 --pretty=\"format:%H\" "
                       filename))
          (parent (cond
@@ -65,13 +66,14 @@
     (git-gutter:set-start-revision parent)
     (message "git-gutter:set-start-revision HEAD^")))
 
-(defvar my-prefer-lightweight-magit t)
+(defvar my-prefer-lightweight-magit nil
+  "Speed up `magit-status'.")
 (defun my-hint-untracked-files ()
   "If untracked files and committed files share same extension, warn users."
 
   ;; don't scan whole home directory
   (unless (string= (file-truename default-directory) (file-truename "~/"))
-    (let* ((exts (mapcar 'file-name-extension (my-lines-from-command-output "git diff-tree --no-commit-id --name-only -r HEAD")))
+    (let* ((exts (mapcar #'file-name-extension (my-lines-from-command-output "git diff-tree --no-commit-id --name-only -r HEAD")))
            (untracked-files (my-lines-from-command-output "git --no-pager ls-files --others --exclude-standard"))
            (lookup-ext (make-hash-table :test #'equal))
            rlt)
@@ -84,17 +86,19 @@
         (when (gethash (file-name-extension file) lookup-ext)
           (push (file-name-nondirectory file) rlt)))
       (when rlt
-        (message "Stage files? %s" (mapconcat 'identity rlt " "))))))
+        (message "Stage files? %s" (mapconcat #'identity rlt " "))))))
 
 (with-eval-after-load 'magit
   ;; {{speed up magit, @see https://jakemccrary.com/blog/2020/11/14/speeding-up-magit/
+  ;; Setting `magit-refresh-verbose' to t causes Magit to print useful output
+  ;; to *Messages* buffer. It shows how many seconds each step of `magit-status' takes.
   (when my-prefer-lightweight-magit
-    (remove-hook 'magit-status-sections-hook 'magit-insert-tags-header)
-    (remove-hook 'magit-status-sections-hook 'magit-insert-status-headers)
-    (remove-hook 'magit-status-sections-hook 'magit-insert-unpushed-to-pushremote)
-    (remove-hook 'magit-status-sections-hook 'magit-insert-unpulled-from-pushremote)
-    (remove-hook 'magit-status-sections-hook 'magit-insert-unpulled-from-upstream)
-    (remove-hook 'magit-status-sections-hook 'magit-insert-unpushed-to-upstream-or-recent))
+    (remove-hook 'magit-status-sections-hook #'magit-insert-tags-header)
+    (remove-hook 'magit-status-sections-hook #'magit-insert-status-headers)
+    (remove-hook 'magit-status-sections-hook #'magit-insert-unpushed-to-pushremote)
+    (remove-hook 'magit-status-sections-hook #'magit-insert-unpulled-from-pushremote)
+    (remove-hook 'magit-status-sections-hook #'magit-insert-unpulled-from-upstream)
+    (remove-hook 'magit-status-sections-hook #'magit-insert-unpushed-to-upstream-or-recent))
   ;; }}
 
   ;; "Continue listing the history of a file beyond renames (works only for a single file)."
@@ -127,22 +131,14 @@ Show the diff between current working code and git head."
 
 (my-run-with-idle-timer 2 #'global-git-gutter-mode)
 
-(global-set-key (kbd "C-x C-g") 'git-gutter:toggle)
-(global-set-key (kbd "C-x v =") 'git-gutter:popup-hunk)
+(global-set-key (kbd "C-x C-g") #'git-gutter:toggle)
+(global-set-key (kbd "C-x v =") #'git-gutter:popup-hunk)
 ;; Stage current hunk
-(global-set-key (kbd "C-x v s") 'git-gutter:stage-hunk)
+(global-set-key (kbd "C-x v s") #'git-gutter:stage-hunk)
 ;; Revert current hunk
-(global-set-key (kbd "C-x v r") 'git-gutter:revert-hunk)
+(global-set-key (kbd "C-x v r") #'git-gutter:revert-hunk)
 
 ;; }}
-
-(defun my-git-commit-id ()
-  "Select commit id from current branch."
-  (let* ((git-cmd "git --no-pager log --date=short --pretty=format:'%h|%ad|%s|%an'")
-         (collection (my-nonempty-lines (shell-command-to-string git-cmd)))
-         (item (completing-read "git log:" collection)))
-    (when item
-      (car (split-string item "|" t)))))
 
 (defun my-git-show-commit-internal ()
   "Show git commit."
@@ -160,17 +156,14 @@ Show the diff between current working code and git head."
 (defun my-git-timemachine-show-selected-revision ()
   "Show last (current) revision of file."
   (interactive)
+  (my-ensure 'git-timemachine)
   (let* ((collection (mapcar (lambda (rev)
-                    ;; re-shape list for the ivy-read
-                    (cons (concat (substring-no-properties (nth 0 rev) 0 7) "|" (nth 5 rev) "|" (nth 6 rev)) rev))
-                  (git-timemachine--revisions))))
-    (ivy-read "commits:"
-              collection
-              :action (lambda (rev)
-                        ;; compatible with ivy 8+ and later ivy version
-                        (unless (string-match "^[a-z0-9]*$" (car rev))
-                          (setq rev (cdr rev)))
-                        (git-timemachine-show-revision rev)))))
+                               ;; re-shape list
+                               (cons (concat (substring-no-properties (nth 0 rev) 0 7) "|" (nth 5 rev) "|" (nth 6 rev)) rev))
+                             (git-timemachine--revisions)))
+         (selected (completing-read "commits:" collection)))
+    (when selected
+      (git-timemachine-show-revision (cdr (assoc selected collection))))))
 
 (defun my-git-timemachine ()
   "Open git snapshot with the selected version."
@@ -179,20 +172,14 @@ Show the diff between current working code and git head."
   (git-timemachine--start #'my-git-timemachine-show-selected-revision))
 ;; }}
 
-(defun git-get-current-file-relative-path ()
-  "Get relative path of current file for Git."
-  (replace-regexp-in-string (concat "^" (file-name-as-directory default-directory))
-                            ""
-                            buffer-file-name))
-
 (defun git-checkout-current-file ()
   "Git checkout current file."
   (interactive)
-  (when (and (buffer-file-name)
-             (yes-or-no-p (format "git checkout %s?"
-                                  (file-name-nondirectory (buffer-file-name)))))
-    (let* ((filename (git-get-current-file-relative-path)))
-      (shell-command (concat "git checkout " filename))
+  (when (and buffer-file-name
+             (yes-or-no-p (format "Git checkout %s?"
+                                  (file-name-nondirectory buffer-file-name))))
+    (let* ((filename (my-current-file-relative-path)))
+      (shell-command (concat "git checkout " (shell-quote-argument filename)))
       (message "DONE! git checkout %s" filename))))
 
 (defvar git-commit-message-history nil)
@@ -204,11 +191,11 @@ Show the diff between current working code and git head."
                                     nil
                                     nil
                                     nil
-                                    'git-commit-message-history)))
+                                    #'git-commit-message-history)))
     (cond
      ((and msg (> (length msg) 3))
       (shell-command "git add -u")
-      (shell-command (format "git commit -m \"%s\"" msg))
+      (shell-command (format "git commit -m %s" (shell-quote-argument msg)))
       (message "Tracked files is committed."))
      (t
       (message "Do nothing!")))))
@@ -217,11 +204,11 @@ Show the diff between current working code and git head."
   "Git add file of current buffer."
   (interactive)
   (when buffer-file-name
-    (let* ((filename (git-get-current-file-relative-path))
+    (let* ((filename (my-current-file-relative-path))
            (head-info (shell-command-to-string
                        "git log --pretty=format:'%h %s (%an)' --date=short -n1
 ")))
-      (shell-command (concat "git add " filename))
+      (shell-command (concat "git add " (shell-quote-argument filename)))
       (message "%s added. HEAD: %s" filename head-info))))
 
 ;; {{ look up merge conflict
@@ -259,7 +246,7 @@ Show the diff between current working code and git head."
   (interactive)
   (my-setup-extra-keymap my-goto-merge-conflict-fns
                          "Goto merge conflict: [n]ext [p]revious [q]uit"
-                         'my-goto-merge-conflict-internal
+                         #'my-goto-merge-conflict-internal
                          t))
 
 (defun my-search-prev-merge-conflict ()
@@ -267,7 +254,7 @@ Show the diff between current working code and git head."
   (interactive)
   (my-setup-extra-keymap my-goto-merge-conflict-fns
                          "Goto merge conflict: [n]ext [p]revious [q]uit"
-                         'my-goto-merge-conflict-internal
+                         #'my-goto-merge-conflict-internal
                          nil))
 ;; }}
 
@@ -281,14 +268,14 @@ Show the diff between current working code and git head."
   (interactive)
   (my-setup-extra-keymap my-goto-diff-hunk-fns
                          "Goto diff hunk: [n]ext [p]revious [q]uit"
-                         'diff-hunk-next))
+                         #'diff-hunk-next))
 
 (defun my-search-prev-diff-hunk ()
   "Search previous diff hunk."
   (interactive)
   (my-setup-extra-keymap my-goto-diff-hunk-fns
                          "Goto diff hunk: [n]ext [p]revious [q]uit"
-                         'diff-hunk-prev))
+                         #'diff-hunk-prev))
 ;; }}
 
 ;; {{
@@ -351,9 +338,9 @@ If USER-SELECT-BRANCH is not nil, rebase on the tag or branch selected by user."
       (my-ensure 'magit)
       (magit-cherry-copy commit-id))))
 
-;; {{ git-gutter use ivy
+;; {{ git-gutter
 (defun my-git-reshape-gutter (gutter)
-  "Re-shape GUTTER for `ivy-read'."
+  "Re-shape GUTTER."
   (let* ((linenum-start (aref gutter 3))
          (linenum-end (aref gutter 4))
          (target-line "")
@@ -381,13 +368,14 @@ If USER-SELECT-BRANCH is not nil, rebase on the tag or branch selected by user."
 (defun my-git-goto-gutter ()
   "Go to specific git gutter."
   (interactive)
-  (if git-gutter:diffinfos
-      (ivy-read "git-gutters:"
-                (mapcar 'my-git-reshape-gutter git-gutter:diffinfos)
-                :action (lambda (e)
-                          (unless (numberp e) (setq e (cdr e)))
-                          (my-goto-line e)))
-    (message "NO git-gutters!")))
+  (cond
+   (git-gutter:diffinfos
+    (let* ((cands (mapcar #'my-git-reshape-gutter git-gutter:diffinfos))
+           (selected (completing-read "git-gutters:" cands)))
+      (when selected
+        (my-goto-line (cdr (assoc selected cands))))))
+   (t
+    (message "NO git-gutters!"))))
 
 ;; }}
 
@@ -410,7 +398,7 @@ If LEVEL > 0, find file in previous LEVEL commit."
   (interactive)
   (let ((msg (read-string "Git commit message: ")))
     (when (> (length msg) 0)
-      (shell-command (format "git commit --no-verify -m \"%s\"" msg)))))
+      (shell-command (format "git commit --no-verify -m %s" (shell-quote-argument msg))))))
 
 (defun my-git-commit-amend (&optional reuse-p)
   "Git amend.  If REUSE-P is t, commit by reusing original message."
@@ -425,14 +413,25 @@ If LEVEL > 0, find file in previous LEVEL commit."
     (when (or reuse-p (> (length msg) 0))
       (setq cmd (format "git commit --no-verify --amend %s" extra-args))
       (unless reuse-p
-        (setq cmd (format "%s -m \"%s\"" cmd msg)))
+        (setq cmd (format "%s -m %s" cmd (shell-quote-argument msg))))
       (shell-command cmd))))
 
-(defun my-git-current-branch ()
-  "Show current branch name."
+(defun my-git-find-file ()
+  "Find file in the current Git repository (all files)."
   (interactive)
-  (message "Git current branch: %s"
-           (string-trim (shell-command-to-string "git branch --show-current"))))
+  (let* ((default-directory (or (ffip-project-root)
+                                default-directory))
+         (cmd "git ls-files -z --full-name --")
+         (cands (split-string (shell-command-to-string cmd) "\0" t))
+         (file (completing-read "Find file: " cands nil t (my-selected-str))))
+    (when file
+      (find-file file))))
+
+(defun my-git-grep ()
+  "Git grep in project."
+  (interactive)
+  (let ((fastctags-use-git-grep-p t))
+    (call-interactively #'fastctags-grep)))
 
 (provide 'init-git)
 ;;; init-git.el ends here

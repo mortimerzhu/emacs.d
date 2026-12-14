@@ -2,10 +2,7 @@
 
 ;;; Code:
 
-;; Without this comment emacs25 adds (package-initialize) here
-;; (package-initialize)
-
-(let* ((minver "26.1"))
+(let ((minver "30.1"))
   (when (version< emacs-version minver)
     (error "Emacs v%s or higher is required" minver)))
 
@@ -14,13 +11,15 @@
 
 (defvar my-debug nil "Enable debug mode.")
 
-(setq *is-a-mac* (eq system-type 'darwin))
-(setq *win64* (eq system-type 'windows-nt))
-(setq *cygwin* (eq system-type 'cygwin) )
-(setq *linux* (or (eq system-type 'gnu/linux) (eq system-type 'linux)) )
-(setq *unix* (or *linux* (eq system-type 'usg-unix-v) (eq system-type 'berkeley-unix)) )
-(setq *emacs28* (>= emacs-major-version 28))
-(setq *emacs29* (>= emacs-major-version 29))
+(defconst my-wsl-p (and (eq system-type 'gnu/linux)
+                        (or (executable-find "powershell.exe")
+                            (executable-find "clip.exe")
+                            (file-exists-p "/proc/sys/fs/binfmt_misc/WSLInterop"))))
+(defconst my-cygwin-p (eq system-type 'cygwin))
+(defconst my-macos-p (eq system-type 'darwin))
+(defconst my-win64-p (eq system-type 'windows-nt))
+(defconst my-linux-p (or (eq system-type 'gnu/linux) (eq system-type 'linux)))
+(defconst my-emacs31-p (>= emacs-major-version 31))
 
 ;; don't GC during startup to save time
 (unless (bound-and-true-p my-computer-has-smaller-memory-p)
@@ -34,15 +33,6 @@
     (list start end)))
 ;; }}
 
-(setq *no-memory* (cond
-                   (*is-a-mac*
-                    ;; @see https://discussions.apple.com/thread/1753088
-                    ;; "sysctl -n hw.physmem" does not work
-                    (<= (string-to-number (shell-command-to-string "sysctl -n hw.memsize"))
-                        (* 4 1024 1024)))
-                   (*linux* nil)
-                   (t nil)))
-
 (defconst my-emacs-d (file-name-as-directory user-emacs-directory)
   "Directory of emacs.d.")
 
@@ -53,12 +43,19 @@
   "Directory of personal configuration.")
 
 ;; Light weight mode, fewer packages are used.
-(setq my-lightweight-mode-p (and (boundp 'startup-now) (eq startup-now t)))
+(defconst my-lightweight-mode-p (bound-and-true-p startup-now)
+  "Test if it's in light weight mode.")
+
+;; @see https://www.reddit.com/r/emacs/comments/4q4ixw/how_to_forbid_emacs_to_touch_configuration_files/
+;; See `custom-file' for details.
+(setq custom-file (expand-file-name "custom-set-variables.el" my-emacs-d))
+(load custom-file t t)
 
 (defun require-init (pkg &optional maybe-disabled)
-  "Load PKG if MAYBE-DISABLED is nil or it's nil but start up in normal slowly."
-  (when (or (not maybe-disabled) (not my-lightweight-mode-p))
-    (load (file-truename (format "%s/%s" my-lisp-dir pkg)) t t)))
+  "Load PKG unless MAYBE-DISABLED and running in lightweight mode."
+  (when (or (not maybe-disabled)
+            (not my-lightweight-mode-p))
+    (load (expand-file-name (symbol-name pkg) my-lisp-dir) t t)))
 
 (defun my-add-subdirs-to-load-path (lisp-dir)
   "Add sub-directories under LISP-DIR into `load-path'."
@@ -78,9 +75,9 @@
 ;; ("\\`/[^/|:][^/|]*:" . tramp-file-name-handler)
 ;; ("\\`/:" . file-name-non-special))
 ;; Which means on every .el and .elc file loaded during start up, it has to runs those regexps against the filename.
-(let* ((file-name-handler-alist nil))
+(let ((file-name-handler-alist nil))
 
-  (require-init 'init-autoload)
+  (require-init 'init-autoload) ; packages in site-lisp/ can be required
   ;; `package-initialize' takes 35% of startup time
   ;; need check https://github.com/hlissner/doom-emacs/wiki/FAQ#how-is-dooms-startup-so-fast for solution
   (require-init 'init-modeline)
@@ -88,38 +85,30 @@
   (require-init 'init-file-type)
   (require-init 'init-elpa)
 
-  ;; make all packages in "site-lisp/" loadable right now because idle loader
-  ;; are not used and packages need be available on the spot.
-  (when (or my-lightweight-mode-p my-disable-idle-timer)
-    (my-add-subdirs-to-load-path (file-name-as-directory my-site-lisp-dir)))
+  ;; @see https://github.com/hlissner/doom-emacs/wiki/FAQ
+  ;; Adding directories under "site-lisp/" to `load-path' could slow down startup
+  (my-add-subdirs-to-load-path (file-name-as-directory my-site-lisp-dir))
 
   ;; Any file use flyspell should be initialized after init-spelling.el
   (require-init 'init-spelling t)
   (require-init 'init-ibuffer t)
   (require-init 'init-bookmark)
-  (require-init 'init-ivy)
   (require-init 'init-windows)
   (require-init 'init-javascript t)
   (require-init 'init-org t)
   (require-init 'init-orgroam t)
   (require-init 'init-python t)
   (require-init 'init-lisp t)
-  (require-init 'init-yasnippet t)
+  (require-init 'init-yasnippet)
   (require-init 'init-cc-mode t)
   (require-init 'init-linum-mode)
   (require-init 'init-git)
-  (require-init 'init-gtags t)
   (require-init 'init-clipboard)
-  (require-init 'init-ctags t)
   (require-init 'init-gnus t)
-  (require-init 'init-lua-mode t)
-  (require-init 'init-term-mode)
-  (require-init 'init-web-mode t)
-  (require-init 'init-company t)
+  (require-init 'init-term-mode t)
   (require-init 'init-chinese t) ;; cannot be idle-required
   ;; need statistics of keyfreq asap
   (require-init 'init-keyfreq t)
-  (require-init 'init-httpd t)
 
   ;; projectile costs 7% startup time
 
@@ -129,62 +118,62 @@
 
   ;; essential tools
   (require-init 'init-essential)
+
+  ;; use evil mode (vi key binding)
+  (require-init 'init-evil) ; init-evil dependent on init-clipboard
+  (require-init 'init-hydra) ; hotkey is required everywhere
+  (require-init 'init-company)
+  (require-init 'init-completing-read)
+
   ;; tools nice to have
-  (require-init 'init-misc t)
+  (require-init 'init-ai t)
   (require-init 'init-dictionary t)
   (require-init 'init-emms t)
-
-  (require-init 'init-emacs-w3m t)
   (require-init 'init-browser t)
   (require-init 'init-shackle t)
   (require-init 'init-dired t)
-  (require-init 'init-writting t)
-  (require-init 'init-hydra) ; hotkey is required everywhere
-  ;; use evil mode (vi key binding)
-  (require-init 'init-evil) ; init-evil dependent on init-clipboard
-  (require-init 'init-pdf)
+  (require-init 'init-pdf t)
+  (require-init 'init-misc t)
 
   ;; ediff configuration should be last so it can override
   ;; the key bindings in previous configuration
   (when my-lightweight-mode-p
     (require-init 'init-ediff))
 
-  ;; @see https://github.com/hlissner/doom-emacs/wiki/FAQ
-  ;; Adding directories under "site-lisp/" to `load-path' slows
-  ;; down all `require' statement. So we do this at the end of startup
-  ;; NO ELPA package is dependent on "site-lisp/".
-  (unless my-disable-idle-timer
-    (my-add-subdirs-to-load-path (file-name-as-directory my-site-lisp-dir)))
-
   (require-init 'init-no-byte-compile t)
 
   (unless my-lightweight-mode-p
-    ;; @see https://www.reddit.com/r/emacs/comments/4q4ixw/how_to_forbid_emacs_to_touch_configuration_files/
-    ;; See `custom-file' for details.
-    (setq custom-file (concat my-emacs-d "custom-set-variables.el"))
-    (if (file-exists-p custom-file) (load custom-file t t))
-
     ;; my personal setup, other major-mode specific setup need it.
     ;; It's dependent on *.el in `my-site-lisp-dir'
-    (my-run-with-idle-timer 1 (lambda () (load "~/.custom.el" t nil)))))
-
+    (my-run-with-idle-timer
+     1 (lambda ()
+         (let ((personal-config (expand-file-name "~/.custom.el")))
+           (load (if (file-readable-p personal-config)
+                     personal-config
+                   (expand-file-name ".custom.el" my-emacs-d))
+                 t nil))))))
 
 ;; @see https://www.reddit.com/r/emacs/comments/55ork0/is_emacs_251_noticeably_slower_than_245_on_windows/
 ;; Emacs 25 does gc too frequently
 ;; (setq garbage-collection-messages t) ; for debug
 (defun my-cleanup-gc ()
   "Clean up gc."
-  (setq gc-cons-threshold  67108864) ; 64M
+  (setq gc-cons-threshold  (* 64 1024 1024)) ; 64M
   (setq gc-cons-percentage 0.1) ; original value
   (garbage-collect))
 
 (run-with-idle-timer 4 nil #'my-cleanup-gc)
 
-(message "*** Emacs loaded in %s with %d garbage collections."
-           (format "%.2f seconds"
-                   (float-time (time-subtract after-init-time before-init-time)))
-           gcs-done)
+(defun my-report-startup-time ()
+  "Report Emacs startup time."
+  (message "*** Emacs loaded in %.2f seconds with %d garbage collections."
+           (float-time (time-subtract after-init-time before-init-time))
+           gcs-done))
+(add-hook 'after-init-hook #'my-report-startup-time)
+
+(put 'erase-buffer 'disabled nil)
+(provide 'init)
+;;; init.el ends here
 ;;; Local Variables:
 ;;; no-byte-compile: t
 ;;; End:
-(put 'erase-buffer 'disabled nil)

@@ -23,7 +23,7 @@
   ;; "package-quickstart.el" converts path in `load-path' into
   ;; os dependent path, make it impossible to share same emacs.d between
   ;; Windows and Cygwin.
-  (unless (or *win64* *cygwin*)
+  (unless (or my-win64-p my-cygwin-p)
     ;; you need run `M-x package-quickstart-refresh' at least once
     ;; to generate file "package-quickstart.el'.
     ;; It contains the `autoload' statements for all packages.
@@ -46,26 +46,30 @@
 (defvar melpa-include-packages
   '(ace-window ; latest stable is released on year 2014
     ace-pinyin
+    acp ; required by agent-shell
+    agent-shell
+    apheleia ; format code using proper cli tools
     pos-tip
+    kotlin-mode ; no package on stable.melpa.org
     racket-mode
-    auto-package-update
     web-mode
     kv
     helpful ; @see https://github.com/Wilfred/helpful/pull/283, need unstable version
     esxml ; nov is dependent on latest esxml
     nov
     bbdb
+    gptel ; use its new features (https://github.com/karthink/gptel/pull/665) asap
+    macher ; ai tool based on gptel
     esup ; Emacs start up profiler
     native-complete
-    company-native-complete
     js2-mode ; need new features
     git-timemachine ; stable version is broken when git rename file
+    glsl-mode
     highlight-symbol
     undo-fu
     ob-sagemath
     command-log-mode
     evil ; @see https://github.com/emacs-evil/evil/commit/19cc5f8eef8bfffdec8082b604c7129782acb332
-    ;; lsp-mode ; stable version has performance issue, but unstable version sends too many warnings
     vimrc-mode
     rjsx-mode ; fixed the indent issue in jsx
     package-lint ; for melpa pull request only
@@ -79,49 +83,12 @@
     test-simple
     ;; }}
     iedit
+    pulseaudio-control
     undo-tree
     js-doc
-    ;; {{ since stable v0.13.0 released, we go back to stable version
-    ;; ivy
-    ;; counsel
-    ;; swiper
-    ;; }}
     wgrep
-    ;; {{ themes in melpa unstable
-    ample-theme
-    molokai-theme
-    spacemacs-theme
-    leuven-theme
-    elpy ; use latest elpy since Python package API changes
-    sublime-themes
-    pyim-wbdict
-    tangotango-theme
-    ujelly-theme
-    afternoon-theme
-    organic-green-theme
-    inkpot-theme
-    flatui-theme
-    hc-zenburn-theme
-    naquadah-theme
-    seti-theme
-    spacegray-theme
-    jazz-theme
-    espresso-theme
-    phoenix-dark-pink-theme
-    tango-plus-theme
-    twilight-theme
-    minimal-theme
-    noctilux-theme
-    soothe-theme
-    heroku-theme
-    hemisu-theme
-    pulseaudio-control
-    badger-theme
-    distinguished-theme
-    tao-theme
     tablist ; required by pdf-tools
     pdf-tools ; @see https://github.com/vedang/pdf-tools/issues/102
-    ;; }}
     groovy-mode
     company ; I won't wait another 2 years for stable
     simple-httpd
@@ -132,6 +99,7 @@
     db
     creole
     web
+    shell-maker ; required by agent-shell unstable
     buffer-move
     regex-tool
     legalese
@@ -140,12 +108,11 @@
     session
     inflections
     lua-mode
-    pomodoro
     packed
     keyfreq
     gitconfig-mode
     textile-mode
-    w3m
+    jupyter
     workgroups2
     zoutline
     company-c-headers
@@ -156,7 +123,7 @@
     ob-mermaid
     graphql-mode
     org-roam
-    company-statistics)
+    company-prescient)
   "Packages to install from melpa-unstable.")
 
 (defvar melpa-stable-banned-packages nil
@@ -187,18 +154,21 @@
         ;; }}
         ))
 
+(defvar my-local-elpa-directory (expand-file-name "~/myelpa/")
+  "Directory of the local package archive.")
+
 (defvar my-ask-elpa-mirror t)
-(when (and (not noninteractive) ; no popup in batch mode
-           my-ask-elpa-mirror
-           (not (file-exists-p (file-truename (concat my-emacs-d "elpa"))))
-           (yes-or-no-p "Switch to faster package repositories in China temporarily?
-You still need modify `package-archives' in \"init-elpa.el\" to PERMANENTLY use this ELPA mirror."))
+(cond
+ ((file-readable-p (expand-file-name "archive-contents" my-local-elpa-directory))
+  (setq package-archives
+        (list (cons "myelpa" (file-name-as-directory my-local-elpa-directory)))))
+ ((and (not noninteractive)
+       my-ask-elpa-mirror
+       (not (file-directory-p (expand-file-name "elpa" my-emacs-d)))
+       (yes-or-no-p "Switch to faster package repositories in China temporarily?"))
   (setq package-archives
         '(("melpa" . "https://mirrors.163.com/elpa/melpa/")
-          ("melpa-stable" . "https://mirrors.163.com/elpa/stable-melpa/"))))
-
-;; Un-comment below line if you follow "Install stable version in easiest way"
-(setq package-archives '(("myelpa" . "~/myelpa/")))
+          ("melpa-stable" . "https://mirrors.163.com/elpa/stable-melpa/")))))
 
 (defun my-package-generate-autoloads-hack (pkg-desc pkg-dir)
   "Stop package.el from leaving open autoload files lying around."
@@ -242,7 +212,6 @@ You still need modify `package-archives' in \"init-elpa.el\" to PERMANENTLY use 
 (defun require-package (package &optional min-version no-refresh)
   "Ask elpa to install given PACKAGE with MIN-VERSION.
 If NO-REFRESH is nil, `package-refresh-contents' is called."
-  (my-ensure 'package)
   (unless (package-installed-p package min-version)
     (unless (or (assoc package package-archive-contents) no-refresh)
       (message "Missing package: %s" package)
@@ -255,8 +224,6 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 
 (require-package 'compat)
 (require-package 'async)
-; color-theme 6.6.1 in elpa is buggy
-(require-package 'amx)
 (require-package 'avy)
 (require-package 'popup) ; some old package need it
 (require-package 'auto-yasnippet)
@@ -266,6 +233,7 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 (require-package 'wgrep)
 (require-package 'request)
 (require-package 'lua-mode)
+(require-package 'kotlin-mode)
 (require-package 'yaml-mode)
 (require-package 'paredit)
 (require-package 'findr)
@@ -277,11 +245,6 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 (require-package 'writeroom-mode)
 (require-package 'haml-mode)
 (require-package 'markdown-mode)
-(unless *emacs28*
-  (require-package 'link)
-  (require-package 'connection)
-  ;; dictionary requires 'link and 'connection
-  (require-package 'dictionary))
 (require-package 'htmlize) ; prefer stable version
 (require-package 'jade-mode)
 (require-package 'diminish)
@@ -290,27 +253,20 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 (require-package 'textile-mode)
 (require-package 'git-timemachine)
 (require-package 'exec-path-from-shell)
-(require-package 'ivy)
-(require-package 'swiper)
-(require-package 'counsel) ; counsel => swiper => ivy
 (require-package 'find-file-in-project)
-(require-package 'counsel-bbdb)
+(require-package 'sudo-edit)
 (require-package 'command-log-mode)
 (require-package 'regex-tool)
 (require-package 'groovy-mode)
-(require-package 'emmet-mode)
 (require-package 'winum)
 (require-package 'session)
 (require-package 'unfill)
-(require-package 'w3m) ; better than eww for reading web page
-(require-package 'counsel-gtags)
 (require-package 'eww-lnum)
 (require-package 'buffer-move)
 (require-package 'ace-window)
 (require-package 'cmake-mode)
 (require-package 'cpputils-cmake)
 (require-package 'bbdb)
-(require-package 'pomodoro)
 ;; rvm-open-gem to get gem's code
 (require-package 'rvm)
 ;; C-x r l to list bookmarks
@@ -324,33 +280,25 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 (require-package 'yasnippet-snippets)
 (require-package 'company)
 (require-package 'native-complete)
-(require-package 'company-native-complete)
-(require-package 'company-c-headers)
-(require-package 'company-statistics)
-(require-package 'lsp-mode)
-(require-package 'elpy)
+(require-package 'company-prescient)
+(require-package 'pyvenv)
 (require-package 'legalese)
 (require-package 'simple-httpd)
 ;; (require-package 'git-gutter) ; use my patched version
 (require-package 'neotree)
 (require-package 'hydra)
-(require-package 'ivy-hydra) ; @see https://oremacs.com/2015/07/23/ivy-multiaction/
 (require-package 'web-mode)
 (require-package 'iedit)
-(require-package 'websocket) ; for debug debugging of browsers
 (require-package 'undo-tree)
 (require-package 'evil)
 (require-package 'evil-escape)
 (require-package 'evil-exchange)
 (require-package 'evil-find-char-pinyin)
-(require-package 'evil-mark-replace)
 (require-package 'evil-matchit)
 (require-package 'evil-nerd-commenter)
 (require-package 'evil-surround)
 (require-package 'evil-visualstar)
 (require-package 'undo-fu)
-(require-package 'counsel-css)
-(require-package 'auto-package-update)
 (require-package 'keyfreq)
 (require-package 'adoc-mode) ; asciidoc files
 (require-package 'shackle)
@@ -358,11 +306,9 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 (require-package 'elpa-mirror)
 ;; {{ @see https://pawelbx.github.io/emacs-theme-gallery/
 (require-package 'color-theme)
-(require-package 'visual-regexp) ;; Press "M-x vr-*"
 (require-package 'vimrc-mode)
 (require-package 'nov) ; read epub
 (require-package 'rust-mode)
-;; (require-package 'langtool) ; my own patched version is better
 (require-package 'typescript-mode)
 ;; run "M-x pdf-tool-install" at debian and open pdf in GUI Emacs
 (require-package 'pdf-tools)
@@ -395,8 +341,25 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 (require-package 'ob-sagemath)
 (require-package 'pulseaudio-control)
 (require-package 'vterm)
-;;(require-package 'dockerfile-mode)
-;;(when *emacs28* (require-package 'ellama))
+(require-package 'dockerfile-mode)
+(require-package 'gptel)
+(require-package 'flycheck)
+(require-package 'apheleia)
+(require-package 'agent-shell)
+(require-package 'vertico)
+(require-package 'consult)
+(require-package 'orderless)
+(require-package 'embark)
+(require-package 'embark-consult)
+(require-package 'glsl-mode)
+(require-package 'tmr)
+(require-package 'package-lint) ; for package developer only
+(require-package 'ast-grep)
+(require-package 'macher)
+
+;; Personal configuration uses counsel-etags and the twilight-bright theme.
+(require-package 'counsel)
+(require-package 'twilight-bright-theme)
 
 ;; magit sometime use packages which not released yet
 ;; so we place it at the end to make sure other packages are installed first
@@ -405,106 +368,25 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 (defvar my-color-themes
   '(afternoon-theme
     alect-themes
-    ample-theme
-    ample-zen-theme
-    anti-zenburn-theme
-    apropospriate-theme
-    atom-dark-theme
-    atom-one-dark-theme
-    badwolf-theme
-    base16-theme
-    birds-of-paradise-plus-theme
-    bubbleberry-theme
-    busybee-theme
-    cherry-blossom-theme
-    clues-theme
     color-theme-sanityinc-solarized
     color-theme-sanityinc-tomorrow
-    cyberpunk-theme
-    dakrone-theme
-    darkmine-theme
-    darkokai-theme
     darktooth-theme
-    django-theme
     doom-themes
     dracula-theme
-    espresso-theme
-    exotica-theme
-    eziam-themes
-    fantom-theme
-    farmhouse-themes
-    flatland-theme
-    flatui-theme
-    gandalf-theme
     gotham-theme
-    grandshell-theme
     gruber-darker-theme
     gruvbox-theme
-    hc-zenburn-theme
-    hemisu-theme
-    heroku-theme
     inkpot-theme
-    ir-black-theme
-    jazz-theme
-    jbeans-theme
     kaolin-themes
     leuven-theme
-    light-soap-theme
-    lush-theme
-    madhat2r-theme
     material-theme
-    minimal-theme
     modus-themes
-    moe-theme
-    molokai-theme
-    monochrome-theme
-    monokai-theme
-    mustang-theme
-    naquadah-theme
-    noctilux-theme
-    nord-theme
-    obsidian-theme
-    occidental-theme
-    oldlace-theme
-    omtose-phellack-themes
     organic-green-theme
-    phoenix-dark-mono-theme
-    phoenix-dark-pink-theme
-    planet-theme
-    professional-theme
-    purple-haze-theme
-    railscasts-theme
-    rebecca-theme
-    reverse-theme
-    seti-theme
-    smyx-theme
-    soft-charcoal-theme
-    soft-morning-theme
-    soft-stone-theme
     solarized-theme
-    soothe-theme
-    spacegray-theme
     spacemacs-theme
-    srcery-theme
     subatomic-theme
-    subatomic256-theme
-    sublime-themes
-    sunny-day-theme
-    tango-2-theme
-    tango-plus-theme
     tangotango-theme
-    tao-theme
-    toxi-theme
-    twilight-anti-bright-theme
-    twilight-bright-theme
-    twilight-theme
-    ujelly-theme
-    underwater-theme
-    vscode-dark-plus-theme
-    white-sand-theme
-    zen-and-art-theme
-    zenburn-theme
-    zerodark-theme)
+    tao-theme)
   "Color themes for this setup.")
 
 
@@ -518,6 +400,9 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 
 ;; {{ trivial packages which has extra dependency
 (require-package 'emms)
+(when (or my-linux-p my-wsl-p)
+  ;; extra linux cli tools are required
+  (require-package 'jupyter))
 ;; }}
 
 ;; kill buffer without my confirmation

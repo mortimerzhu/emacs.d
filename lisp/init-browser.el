@@ -1,7 +1,8 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
-(defvar my-browser-search-keyword nil
-  "Searches keyword.")
+;;; Code:
+
+(defvar my-browser-search-keyword nil "Searches keyword.")
 
 (defun my-browser-guess-keyword ()
   "Guess keyword to search."
@@ -13,19 +14,20 @@
 ; {{ Search using external browser
 (setq browse-url-generic-program
       (cond
-       (*is-a-mac* ; mac
+       (my-macos-p ; mac
         "open")
-       (*unix* ; linux or unix
+       (my-linux-p ; linux or unix
         "xdg-open")
        (t
         ;; Windows: use default browser
         "start")))
 
-(setq browse-url-browser-function 'browse-url-generic)
+;; use external browser to open url if possible
+(setq browse-url-browser-function #'browse-url-generic)
 
 ;; use external browser to search programming stuff
 (defun my-browser-hacker-search ()
-  "Search on all programming related sites in external browser"
+  "Search on all programming related sites in external browser."
   (interactive)
   (let ((keyword (my-browser-guess-keyword)))
     ;; google
@@ -51,7 +53,7 @@
         (setq url (eww-current-url))))
     (browse-url-generic (if url url (car (browse-url-interactive-arg "URL: "))))))
 
-(defun my-browser-open-with-mplayer ()
+(defun my-browser-open-with-media-player ()
   "Open the media file embedded."
   (interactive)
   (when (memq major-mode '(eww-mode gnus-article-mode))
@@ -65,12 +67,13 @@
             (setq url (match-string 1 str)))))
       (my-ensure 'url-util)
       ;; cache 2M data and don't block UI
-      (setq cmd (format "%s -cache 2048 %s &" (my-guess-mplayer-path) url))
+      (setq cmd (format "%s -cache 2048 %s &" (my-guess-media-player-path) url))
       (when (string= url "buffer://")
         (setq cmd (my-guess-image-viewer-path url t)))
       (if url (shell-command cmd)))))
 
 (defun my-browser-subject-to-target-filename ()
+  "Get target file name from rss reader in Gnus."
   (let (rlt str)
     (save-excursion
       (goto-char (point-min))
@@ -101,7 +104,8 @@
         (message "%s => clipboard/kill-ring" cmd))))))
 
 (with-eval-after-load 'eww
-  (define-key eww-mode-map "f" 'eww-lnum-follow)
-  (define-key eww-mode-map "F" 'eww-lnum-universal))
+  (define-key eww-mode-map (kbd "f") #'eww-lnum-follow)
+  (define-key eww-mode-map (kbd "f") #'eww-lnum-universal))
 
 (provide 'init-browser)
+;;; init-browser.el ends here

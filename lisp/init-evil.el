@@ -1,29 +1,31 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
+;;; Code:
+
 ;; My frequently used commands are listed here
 
-;; enable evil-mode
 (evil-mode 1)
 
 ;; Store more undo history to prevent loss of data
 (setq undo-limit 8000000
-      undo-strong-limit 8000000
-      undo-outer-limit 8000000)
+      undo-strong-limit 12000000
+      undo-outer-limit 48000000)
 
 ;; {{ @see https://github.com/timcharper/evil-surround for tutorial
 (my-run-with-idle-timer 2 #'global-evil-surround-mode)
 (with-eval-after-load 'evil-surround
-  (defun evil-surround-prog-mode-hook-setup ()
+  (defun my-evil-surround-org-mode-hook-setup ()
+    "Set up Evil Surround for Org."
+    (push '(?\[ . ("[[" . "]]")) evil-surround-pairs-alist)
+    (push '(?= . ("=" . "=")) evil-surround-pairs-alist))
+  (add-hook 'org-mode-hook #'my-evil-surround-org-mode-hook-setup)
+  (defun my-evil-surround-prog-mode-hook-setup ()
     "Set up surround shortcuts."
     (cond
      ((memq major-mode '(sh-mode))
       (push '(?$ . ("$(" . ")")) evil-surround-pairs-alist))
      (t
       (push '(?$ . ("${" . "}")) evil-surround-pairs-alist)))
-
-    (when (memq major-mode '(org-mode))
-      (push '(?\[ . ("[[" . "]]")) evil-surround-pairs-alist) ; [
-      (push '(?= . ("=" . "=")) evil-surround-pairs-alist))
 
     (when (memq major-mode '(emacs-lisp-mode))
       (push '(?\( . ("( " . ")")) evil-surround-pairs-alist)
@@ -36,7 +38,7 @@
 
     ;; generic
     (push '(?/ . ("/" . "/")) evil-surround-pairs-alist))
-  (add-hook 'prog-mode-hook 'evil-surround-prog-mode-hook-setup))
+  (add-hook 'prog-mode-hook #'my-evil-surround-prog-mode-hook-setup))
 ;; }}
 
 ;; {{ For example, press `viW*`
@@ -48,16 +50,17 @@
 (defun my-ffip-diff-mode-hook-setup ()
   "Set up key bindings in diff."
   (evil-local-set-key 'normal "q" (lambda () (interactive) (quit-window t)))
-  (evil-local-set-key 'normal (kbd "RET") 'ffip-diff-find-file)
+  (evil-local-set-key 'normal (kbd "RET") #'ffip-diff-find-file)
   ;; "C-c C-a" is binding to `diff-apply-hunk' in `diff-mode'
-  (evil-local-set-key 'normal "u" 'diff-undo)
-  (evil-local-set-key 'normal "a" 'ffip-diff-apply-hunk)
-  (evil-local-set-key 'normal "o" 'ffip-diff-find-file))
-(add-hook 'ffip-diff-mode-hook 'my-ffip-diff-mode-hook-setup)
+  (evil-local-set-key 'normal "u" #'diff-undo)
+  (evil-local-set-key 'normal "a" #'ffip-diff-apply-hunk)
+  (evil-local-set-key 'normal "o" #'ffip-diff-find-file))
+(add-hook 'ffip-diff-mode-hook #'my-ffip-diff-mode-hook-setup)
 
 ;; {{ define my own text objects, works on evil v1.0.9 using older method
 ;; @see http://stackoverflow.com/questions/18102004/emacs-evil-mode-how-to-create-a-new-text-object-to-select-words-with-any-non-sp
 (defmacro my-evil-define-and-bind-text-object (key start-regex end-regex)
+  "Define some text object with KEY START-REGEX END-REGEX."
   (let* ((inner-name (make-symbol "inner-name"))
          (outer-name (make-symbol "outer-name")))
     `(progn
@@ -77,166 +80,230 @@
 ;; trimmed line
 (my-evil-define-and-bind-text-object "l" "^ *" " *$")
 ;; angular template
-(my-evil-define-and-bind-text-object "r" "\{\{" "\}\}")
+(my-evil-define-and-bind-text-object "r" "{{" "}}")
 ;; }}
 
-
-;; {{ nearby file path as text object,
-;;      - "vif" to select base name
-;;      - "vaf" to select full path
+;; {{ Nearby file path as Evil text objects.
+;; vif: select filename (inner)
+;; vaf: select full path (outer)
 ;;
-;;  example:
-;;    "/hello/world"
-;;    "/test/back.exe"
-;;    "C:hello\\hello\\world\\test.exe"
-;;    "D:blah\\hello\\world\\base.exe"
-(defun my-evil-path-is-separator-char (ch)
-  "Check ascii table that CH is slash characters.
-If the character before and after CH is space or tab, CH is NOT slash"
-  (let* (rlt prefix-ch postfix-ch)
-    (when (and (> (point) (point-min)) (< (point) (point-max)))
-      (save-excursion
-        (backward-char)
-        (setq prefix-ch (following-char)))
-      (save-excursion
-        (forward-char)
-        (setq postfix-ch (following-char))))
-    (if (and (not (or (and prefix-ch (= prefix-ch 32))
-                      (and postfix-ch (= postfix-ch 32))))
-             (or (= ch 47) (= ch 92)) )
-        (setq rlt t))
-    rlt))
+;; Examples:
+;;   /home/user/main.cpp
+;;   "/home/user/main.cpp"
+;;   open /home/user/main.cpp, please
+;;   ../src/main.cpp
+;;   C:\hello\world\test.exe
+;;   https://google.com/
+;;   https://google.com///
+;;
 
 (defun my-evil-path-not-path-char (ch)
-  "Check ascii table for character CH."
-  (or (and (<= 0 ch) (<= ch 32))
-      (memq ch
-            '(34 ; double quotes
-              ?'
-              40 ; (
-              41 ; )
-              ?<
-              ?>
-              91 ; [
-              93 ; ]
-              ?`
-              ?{
-              ?}
-              127))))
+  "Return non-nil if CH is a path token boundary."
+  (or (null ch)
+      (memq ch '(?\s ?\t ?\n ?\r
+                     ?\" ?'
+                     ?< ?>
+                     ?\( ?\)
+                     ?\[ ?\]
+                     ?` ?{ ?}
+                     ?= ?,
+                     ?:
+                     ?： ?， ?。 ?、 ?； ?“ ?” ?‘ ?’))))
 
-(defun my-evil-path-calculate-path (b e)
-  (let* (rlt f)
-    (when (and b e)
-      (setq b (+ 1 b))
-      (when (save-excursion
-              (goto-char e)
-              (setq f (my-evil-path-search-forward-char 'my-evil-path-is-separator-char t))
-              (and f (>= f b)))
-        (setq rlt (list b (+ 1 f) (- e 1)))))
-    rlt))
+(defun my-evil-path-is-separator-char (ch)
+  "Return non-nil if CH is a path separator."
+  (memq ch '(?/ ?\\)))
 
-(defun my-evil-path-get-path-already-inside ()
-  (let* (b e)
-    (save-excursion
-      (setq b (my-evil-path-search-forward-char 'my-evil-path-not-path-char t)))
-    (save-excursion
-      (when (setq e (my-evil-path-search-forward-char 'my-evil-path-not-path-char))
-        (goto-char (- e 1))
-        ;; example: hello/world,
-        (if (memq (following-char) '(?, ?.))
-            (setq e (- e 1)))))
-    (my-evil-path-calculate-path b e)))
+(defun my-evil-path--trim-end (begin end)
+  "Remove trailing punctuation from region [BEGIN, END)."
+  (while (and (> end begin)
+              (memq (char-before end)
+                    '(?, ?. ?\; ?。 ?， ?、 ?；)))
+    (setq end (1- end)))
+  end)
 
-(defun my-evil-path-search-forward-char (fn &optional backward)
-  (let* (found
-         rlt
-         (limit (if backward (point-min) (point-max)))
-         out-of-loop)
-    (save-excursion
-      (while (not out-of-loop)
-        ;; for the char, exit
-        (if (setq found (apply fn (list (following-char))))
-            (setq out-of-loop t)
-          ;; reach the limit, exit
-          (if (= (point) limit)
-              (setq out-of-loop t)
-            ;; keep moving
-            (if backward (backward-char) (forward-char)))))
-      (if found (setq rlt (point))))
-    rlt))
+(defun my-evil-path--expand-scheme (begin)
+  "If BEGIN is preceded by a scheme, expand BEGIN to include it.
+Return the new BEGIN."
+  (save-excursion
+    (goto-char begin)
+    (let ((p begin))
+      (when (and (> p (point-min))
+                 (eq (char-before p) ?:)
+                 (memq (char-after p) '(?/ ?\\)))
+        (let ((q (1- p)))
+          (while (and (> q (point-min))
+                      (let ((c (char-before q)))
+                        (or (and (>= c ?a) (<= c ?z))
+                            (and (>= c ?A) (<= c ?Z)))))
+            (setq q (1- q)))
+          (when (< q (1- p))
+            (setq p q))))
+      p)))
+
+(defun my-evil-path--candidate-from-token (begin end)
+  "Extract a path candidate from token [BEGIN, END).
+
+Return (PATH-BEGIN FILENAME-BEGIN FILENAME-END PATH-END).
+All positions use exclusive END convention.
+
+Return nil if the token does not contain a valid path."
+  (let* ((path-end (my-evil-path--trim-end begin end))
+         (last-separator nil)
+         (pos begin))
+
+    ;; Find the last path separator.
+    (while (< pos path-end)
+      (when (my-evil-path-is-separator-char
+             (char-after pos))
+        (setq last-separator pos))
+      (setq pos (1+ pos)))
+
+    (when last-separator
+      (let* ((trailing-separator
+              (= (1+ last-separator) path-end))
+             (filename-end
+              (if trailing-separator
+                  last-separator
+                path-end))
+             (filename-separator
+              (if trailing-separator
+                  ;; Find the separator before trailing separators.
+                  (let ((p (1- last-separator)))
+                    (while (and (>= p begin)
+                                (not (my-evil-path-is-separator-char
+                                      (char-after p))))
+                      (setq p (1- p)))
+                    (and (>= p begin) p))
+                last-separator))
+             (filename-begin
+              (and filename-separator
+                   (1+ filename-separator)))
+             (real-begin
+              (my-evil-path--expand-scheme begin)))
+
+        ;; A valid path must contain a non-empty filename.
+        (when (and filename-begin
+                   (< filename-begin filename-end))
+          (list real-begin
+                filename-begin
+                filename-end
+                path-end))))))
+
+(defun my-evil-path--distance (pos begin end)
+  "Calculate distance from POS to interval [BEGIN, END)."
+  (cond
+   ((< pos begin)
+    (- begin pos))
+   ((>= pos end)
+    (- pos end))
+   (t
+    0)))
 
 (defun my-evil-path-extract-region ()
-  "Find the closest file path."
-  (let* (rlt b f1 f2)
-    (if (and (not (my-evil-path-not-path-char (following-char)))
-             (setq rlt (my-evil-path-get-path-already-inside)))
-        ;; maybe (point) is in the middle of the path
-        t
-      ;; need search forward AND backward to find the right path
-      (save-excursion
-        ;; path in backward direction
-        (when (setq b (my-evil-path-search-forward-char #'my-evil-path-is-separator-char t))
-          (goto-char b)
-          (setq f1 (my-evil-path-get-path-already-inside))))
-      (save-excursion
-        ;; path in forward direction
-        (when (setq b (my-evil-path-search-forward-char #'my-evil-path-is-separator-char))
-          (goto-char b)
-          (setq f2 (my-evil-path-get-path-already-inside))))
-      ;; pick one path as the final result
-      (cond
-       ((and f1 f2)
-        (if (> (- (point) (nth 2 f1)) (- (nth 0 f2) (point)))
-            (setq rlt f2)
-          (setq rlt f1)))
-       (f1
-        (setq rlt f1))
-       (f2
-        (setq rlt f2))))
+  "Find the nearest file path around point.
 
-    rlt))
+Return (PATH-BEGIN FILENAME-BEGIN FILENAME-END PATH-END).
+All positions use [BEGIN, END) convention.
 
-(evil-define-text-object my-evil-path-inner-text-object (&optional count begin end type)
-  "File name of nearby path"
-  (let* ((selected-region (my-evil-path-extract-region)))
-    (if selected-region
-        (evil-range (nth 1 selected-region) (nth 2 selected-region) type :expanded t))))
+Return nil if no path is found."
+  (let ((origin (point))
+        best
+        best-distance)
 
-(evil-define-text-object my-evil-path-outer-text-object (&optional count begin end type)
-  "Nearby path."
-  (let* ((selected-region (my-evil-path-extract-region)))
+    (save-excursion
+      (goto-char (point-min))
+
+      ;; Scan the buffer token by token.
+      (while (< (point) (point-max))
+        (if (my-evil-path-not-path-char (char-after))
+            ;; Skip token boundaries.
+            (forward-char 1)
+
+          ;; Beginning of a token.
+          (let ((token-begin (point)))
+
+            ;; Move to the end of this token.
+            (while (and (< (point) (point-max))
+                        (not (my-evil-path-not-path-char
+                              (char-after))))
+              (forward-char 1))
+
+            ;; Extract candidate.
+            (let ((candidate
+                   (my-evil-path--candidate-from-token
+                    token-begin
+                    (point))))
+
+              (when candidate
+                (let ((distance
+                       (my-evil-path--distance
+                        origin
+                        (nth 0 candidate)
+                        (nth 3 candidate))))
+
+                  ;; Keep the nearest path.
+                  ;; On equal distance, prefer the earlier path.
+                  (when (or (null best-distance)
+                            (< distance best-distance))
+                    (setq best candidate
+                          best-distance distance))))))))
+
+      best)))
+
+(evil-define-text-object my-evil-path-inner-text-object
+  (&optional count begin end type)
+  "Select the filename of the nearest path."
+  :type exclusive
+
+  (let ((selected-region (my-evil-path-extract-region)))
     (when selected-region
-      (evil-range (car selected-region) (+ 1 (nth 2 selected-region)) type :expanded t))))
+      (evil-range
+       (nth 1 selected-region)
+       (nth 2 selected-region)
+       type
+       :expanded t))))
 
-(define-key evil-inner-text-objects-map "f" 'my-evil-path-inner-text-object)
-(define-key evil-outer-text-objects-map "f" 'my-evil-path-outer-text-object)
+(evil-define-text-object my-evil-path-outer-text-object
+  (&optional count begin end type)
+  "Select the complete nearest path."
+  :type exclusive
+
+  (let ((selected-region (my-evil-path-extract-region)))
+    (when selected-region
+      (evil-range
+       (nth 0 selected-region)
+       (nth 3 selected-region)
+       type
+       :expanded t))))
+
+(define-key evil-inner-text-objects-map "f" #'my-evil-path-inner-text-object)
+(define-key evil-outer-text-objects-map "f" #'my-evil-path-outer-text-object)
 ;; }}
 
 ;; {{ paren range text object
 (defun my-evil-paren-range (count beg end type inclusive)
   "Get minimum range of paren text object.
-COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
-FN is function to get range."
-  (let* ((parens '("()" "[]" "{}" "<>" "\"\"" "''" "``"))
-         (pos (point))
-         range
-         found-range)
+COUNT BEG END TYPE INCLUSIVE is used."
+  (let ((parens '("()" "[]" "{}" "<>"))
+        (pos (point))
+        found-range)
     (dolist (p parens)
-      (condition-case nil
-          (let* ((c1 (aref p 0))
-                 (c2 (aref p 1)))
-            (setq range (if (eq c1 c2) (evil-select-quote c1 beg end type count inclusive)
-                          (evil-select-paren c1 c2 beg end type count inclusive))))
-        (error nil))
-      (when (and range (<= (nth 0 range) pos) (< pos (nth 1 range)))
-        (cond
-         (found-range
-          (when (< (- (nth 1 range) (nth 0 range))
-                   (- (nth 1 found-range) (nth 0 found-range)))
-            (setf (nth 0 found-range) (nth 0 range))
-            (setf (nth 1 found-range) (nth 1 range))))
-         (t
-          (setq found-range range)))))
+      (let ((range
+             (condition-case nil
+                 (let ((c1 (aref p 0))
+                       (c2 (aref p 1)))
+                   (if (eq c1 c2)
+                       (evil-select-quote c1 beg end type count inclusive)
+                     (evil-select-paren c1 c2 beg end type count inclusive)))
+               (error nil))))
+        (when (and range
+                   (<= (nth 0 range) pos)
+                   (< pos (nth 1 range)))
+          (when (or (null found-range)
+                    (< (- (nth 1 range) (nth 0 range))
+                       (- (nth 1 found-range) (nth 0 found-range))))
+            (setq found-range range)))))
     found-range))
 
 (evil-define-text-object my-evil-a-paren (count &optional beg end type)
@@ -253,32 +320,6 @@ FN is function to get range."
 (define-key evil-outer-text-objects-map "g" #'my-evil-a-paren)
 ;; }}
 
-
-;; {{ keyword search text object
-(defvar my-evil-search-forward-function #'swiper
-  "Search forward function.")
-
-(defun my-evil-search-range (count beg end type inclusive)
-  "Get minimum range of search text object.
-COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive."
-  (ignore count beg end)
-  (let ((start (point))
-         (end (funcall my-evil-search-forward-function)))
-    (evil-range start (- end (if inclusive 0 (length isearch-string))) type :expanded t)))
-
-(evil-define-text-object my-evil-a-search (count &optional beg end type)
-  "Select a paren."
-  :extend-selection t
-  (my-evil-search-range count beg end type t))
-
-(evil-define-text-object my-evil-inner-search (count &optional beg end type)
-  "Select 'inner' paren."
-  :extend-selection nil
-  (my-evil-search-range count beg end type nil))
-
-(define-key evil-inner-text-objects-map "s" #'my-evil-inner-search)
-(define-key evil-outer-text-objects-map "s" #'my-evil-a-search)
-;; }}
 
 ;; {{ https://github.com/syl20bnr/evil-escape
 (setq-default evil-escape-delay 0.3)
@@ -298,23 +339,23 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
 ;; with upper cased character or 'g' or special character except "=" and "-"
 (evil-declare-key 'normal org-mode-map
   "gh" 'outline-up-heading
+  "gl" 'org-latex-preview
   "$" 'org-end-of-line ; smarter behavior on headlines etc.
   "^" 'org-beginning-of-line ; ditto
-  "<" (lambda () (interactive) (org-demote-or-promote 1)) ; out-dent
-  ">" 'org-demote-or-promote ; indent
-  (kbd "TAB") 'org-cycle)
+  "<" 'org-do-promote
+  ">" 'org-do-demote
+  (kbd "TAB") #'org-cycle)
 
 (evil-declare-key 'normal markdown-mode-map
   "gh" 'outline-up-heading
-  (kbd "TAB") 'markdown-cycle)
+  (kbd "TAB") #'markdown-cycle)
 
 ;; {{ specify major mode uses Evil (vim) NORMAL state or EMACS original state.
 ;; You may delete this setup to use Evil NORMAL state always.
-(defvar my-initial-evil-state-setup
+(defvar my-initial-evil-state-per-major-mode
   '((minibuffer-inactive-mode . emacs)
     (calendar-mode . emacs)
     (special-mode . emacs)
-    (grep-mode . emacs)
     (Info-mode . emacs)
     (term-mode . emacs)
     (sdcv-mode . emacs)
@@ -330,195 +371,60 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
     (help-mode . emacs)
     (eshell-mode . emacs)
     (shell-mode . emacs)
+    (agent-shell-mode . emacs)
     (vterm-mode . emacs)
     (xref--xref-buffer-mode . emacs)
     (epa-key-list-mode . emacs)
     (fundamental-mode . emacs)
-    (weibo-timeline-mode . emacs)
-    (weibo-post-mode . emacs)
     (woman-mode . emacs)
     (sr-mode . emacs)
     (profiler-report-mode . emacs)
     (dired-mode . emacs)
     (compilation-mode . emacs)
     (speedbar-mode . emacs)
-    (ivy-occur-mode . emacs)
     (ffip-file-mode . emacs)
-    (ivy-occur-grep-mode . normal)
     (messages-buffer-mode . normal)
+    (grep-mode . normal)
     (js2-error-buffer-mode . emacs))
-  "Default evil state per major mode.")
+  "Initial evil state per major mode.")
 ;; }}
 
+(defvar my-initial-evil-state-per-buffer-name
+  '(("\\*AI " . emacs))
+  "Default evil state per buffer name.")
+
 ;; I prefer Emacs way after pressing ":" in evil-mode
-(define-key evil-ex-completion-map (kbd "C-a") 'move-beginning-of-line)
-(define-key evil-ex-completion-map (kbd "C-b") 'backward-char)
-(define-key evil-ex-completion-map (kbd "M-p") 'previous-complete-history-element)
-(define-key evil-ex-completion-map (kbd "M-n") 'next-complete-history-element)
+(define-key evil-ex-completion-map (kbd "C-a") #'move-beginning-of-line)
+(define-key evil-ex-completion-map (kbd "C-b") #'backward-char)
+(define-key evil-ex-completion-map (kbd "M-p") #'previous-complete-history-element)
+(define-key evil-ex-completion-map (kbd "M-n") #'next-complete-history-element)
 
 (define-key evil-normal-state-map "Y" (kbd "y$"))
-;; (define-key evil-normal-state-map (kbd "RET") 'ivy-switch-buffer-by-pinyin) ; RET key is preserved for occur buffer
-(define-key evil-normal-state-map "go" 'goto-char)
-(define-key evil-normal-state-map (kbd "C-]") 'counsel-etags-find-tag-at-point)
-(define-key evil-visual-state-map (kbd "C-]") 'counsel-etags-find-tag-at-point)
-(define-key evil-insert-state-map (kbd "C-x C-n") 'evil-complete-next-line)
-(define-key evil-insert-state-map (kbd "C-x C-p") 'evil-complete-previous-line)
-(define-key evil-insert-state-map (kbd "C-]") 'aya-expand)
-
-(defun my-search-defun-from-pos (search pos)
-  (evil-search search t t pos)
-  ;; ignore this.f1 = this.fn.bind(this) code
-  (when (and (memq major-mode '(js-mode js2-mode rjsx-mode))
-             (string-match "^[ \t]*this\.[a-zA-Z0-9]+[ \t]*=[ \t]*this\.[a-zA-Z0-9]*\.bind(this);"
-                             (my-line-str)))
-
-    (forward-line 1)
-    (evil-search search t t (point))))
+(define-key evil-normal-state-map "go" #'goto-char)
+(define-key evil-normal-state-map (kbd "C-]") #'fastctags-nav-find-tag-at-point)
+(define-key evil-visual-state-map (kbd "C-]") #'fastctags-nav-find-tag-at-point)
+(define-key evil-insert-state-map (kbd "C-x C-n") #'evil-complete-next-line)
+(define-key evil-insert-state-map (kbd "C-x C-p") #'evil-complete-previous-line)
+(define-key evil-insert-state-map (kbd "C-]") #'aya-expand)
 
 (defun my-rjsx-jump-tag ()
-  "Wrapper of `rjsx-jump-tags'."
+  "Wrapper of `rjsx-jump-tag'."
   (when (string-match "</?>" (string-trim (evilmi-sdk-curline)))
-    (when (functionp 'rjsx-jump-tag)
+    (when (functionp #'rjsx-jump-tag)
       (rjsx-jump-tag))))
 
 (with-eval-after-load 'rjsx-mode
   (my-ensure 'evil-matchit)
-  (when (functionp 'evilmi-add-one-plugin-rule)
+  (when (functionp #'evilmi-add-one-plugin-rule)
     (evilmi-add-one-plugin-rule #'rjsx-mode #'my-rjsx-jump-tag)))
-
-;; "gd" or `evil-goto-definition' now use `imenu', `xref' first,
-;; BEFORE searching string from `point-min'.
-;; xref part is annoying because I already use `counsel-etags' to search tag.
-(evil-define-motion my-evil-goto-definition ()
-  "Go to local definition or first occurrence of symbol in current buffer."
-  :jump t
-  :type exclusive
-  (let ((string (evil-find-symbol t))
-         search
-         ientry ipos)
-
-    ;; left string "$" from variable name in some major modes
-    (when (and (memq major-mode '(yaml-mode
-                                  sh-mode
-                                  conf-mode
-                                  cmake-mode
-                                  dockerfile-mode
-                                  graphql-mode))
-               (string-match "^\$[A-Za-z]" string))
-      (setq string (substring string 1)))
-
-    (setq search (format "\\_<%s\\_>" (regexp-quote string)))
-
-    ;; load imenu if available
-    (my-ensure 'imenu)
-
-    (if (null string)
-        (user-error "No symbol under cursor")
-      (setq isearch-forward t)
-
-      (my-ensure 'counsel-etags)
-      (counsel-etags-push-marker-stack)
-
-      ;; if imenu is available, try it
-      (cond
-       ((and (derived-mode-p 'js2-mode)
-             (cl-intersection (my-what-face) '(rjsx-tag)))
-        (js2-jump-to-definition))
-
-       ((fboundp 'imenu--make-index-alist)
-        (condition-case nil
-            (setq ientry (imenu--make-index-alist))
-          (error nil))
-        (setq ientry (assoc string ientry))
-        (setq ipos (cdr ientry))
-        (when (and (markerp ipos)
-                   (eq (marker-buffer ipos) (current-buffer)))
-          (setq ipos (marker-position ipos)))
-        ;; imenu found a position, so go there and
-        ;; highlight the occurrence
-        (my-search-defun-from-pos search (if (numberp ipos) ipos (point-min))))
-       ;; otherwise just go to first occurrence in buffer
-       (t
-        (my-search-defun-from-pos search (point-min)))))))
-
-;; Use below line to restore old vim "gd"
-;; (define-key evil-normal-state-map "gd" 'my-evil-goto-definition)
 
 ;; I learn this trick from ReneFroger, need latest expand-region
 ;; @see https://github.com/redguardtoo/evil-matchit/issues/38
-(define-key evil-visual-state-map (kbd "v") 'er/expand-region)
-(define-key evil-insert-state-map (kbd "C-e") 'move-end-of-line)
-(define-key evil-insert-state-map (kbd "C-k") 'kill-line)
-(define-key evil-insert-state-map (kbd "M-j") 'yas-expand)
-(define-key evil-emacs-state-map (kbd "M-j") 'yas-expand)
-
-;; {{
-(defvar evil-global-markers-history nil)
-(defun my-evil-set-marker-hack (char &optional pos advance)
-  "Place evil marker's position into history."
-  (ignore advance)
-  (unless pos (setq pos (point)))
-  ;; only remember global markers
-  (when (and (>= char ?A) (<= char ?Z) buffer-file-name)
-    (setq evil-global-markers-history
-          (delq nil
-                (mapcar `(lambda (e)
-                           (unless (string-match (format "^%s@" (char-to-string ,char)) e)
-                             e))
-                        evil-global-markers-history)))
-    (setq evil-global-markers-history
-          (add-to-list 'evil-global-markers-history
-                       (format "%s@%s:%d:%s"
-                               (char-to-string char)
-                               (file-truename buffer-file-name)
-                               (line-number-at-pos pos)
-                               (string-trim (my-line-str)))))))
-(advice-add 'evil-set-marker :before #'my-evil-set-marker-hack)
-
-(defun my-evil-goto-mark-line-hack (orig-func &rest args)
-  "Place line marker into history."
-  (let* ((char (nth 0 args))
-         (orig-pos (point)))
-    (condition-case nil
-        (apply orig-func args)
-      (error (progn
-               (when (and (eq orig-pos (point)) evil-global-markers-history)
-                 (let* ((markers evil-global-markers-history)
-                        (i 0)
-                        m
-                        file
-                        found)
-                   (while (and (not found) (< i (length markers)))
-                     (setq m (nth i markers))
-                     (when (string-match (format "\\`%s@\\(.*?\\):\\([0-9]+\\):\\(.*\\)\\'"
-                                                 (char-to-string char))
-                                         m)
-                       (setq file (match-string-no-properties 1 m))
-                       (setq found (match-string-no-properties 2 m)))
-                     (setq i (1+ i)))
-                   (when file
-                     (find-file file)
-                     (counsel-etags-forward-line found)))))))))
-(advice-add 'evil-goto-mark-line :around #'my-evil-goto-mark-line-hack)
-
-(defun counsel-evil-goto-global-marker ()
-  "Goto global evil marker."
-  (interactive)
-  (my-ensure 'counsel-etags)
-  (ivy-read "Goto global evil marker"
-            evil-global-markers-history
-            :action (lambda (m)
-                      (when (string-match "\\`[A-Z]@\\(.*?\\):\\([0-9]+\\):\\(.*\\)\\'" m)
-                        (let* ((file (match-string-no-properties 1 m))
-                               (linenum (match-string-no-properties 2 m)))
-                          ;; item's format is like '~/proj1/ab.el:39: (defun hello() )'
-                          (counsel-etags-push-marker-stack)
-                          ;; open file, go to certain line
-                          (find-file file)
-                          (counsel-etags-forward-line linenum))
-                        ;; flash, Emacs v25 only API
-                        (xref-pulse-momentarily)))))
-;; }}
+(define-key evil-visual-state-map (kbd "v") #'er/expand-region)
+(define-key evil-insert-state-map (kbd "C-e") #'move-end-of-line)
+(define-key evil-insert-state-map (kbd "C-k") #'kill-line)
+(define-key evil-insert-state-map (kbd "M-j") #'yas-expand)
+(define-key evil-emacs-state-map (kbd "M-j") #'yas-expand)
 
 (local-require 'general)
 (general-evil-setup t)
@@ -581,42 +487,6 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
   :prefix ","
   :states '(normal visual))
 
-(defvar my-web-mode-element-rename-previous-tag nil
-  "Used by `my-rename-thing-at-point'.")
-
-(defun my-rename-thing-at-point (&optional n)
-  "Rename thing at point.
-If N > 0 and in html, repeating previous tag name operation.
-If N > 0 and in js, only occurrences in current N lines are renamed."
-  (interactive "P")
-  (cond
-   ((eq major-mode 'web-mode)
-     (unless (and n my-web-mode-element-rename-previous-tag)
-       (setq my-web-mode-element-rename-previous-tag (read-string "New tag name? ")))
-     (web-mode-element-rename my-web-mode-element-rename-previous-tag))
-
-   ((derived-mode-p 'js2-mode)
-    ;; use `js2-mode' parser, much smarter and works in any scope
-    (js2hl-rename-thing-at-point n))
-
-   (t
-    ;; simple string search/replace in function scope
-    (evilmr-replace-in-defun))))
-
-(defun my-beautfiy-code (&optional indent-offset)
-  "Beautify code using INDENT-OFFSET."
-  (interactive "P")
-  (cond
-   ((derived-mode-p 'js-mode)
-    (my-js-beautify indent-offset))
-
-   ((derived-mode-p 'python-mode)
-    (when (and (boundp 'elpy-enabled-p) elpy-enabled-p))
-    (elpy-format-code))
-
-   (t
-    (message "Can only beautify code written in python/javascript"))))
-
 (my-comma-leader-def
   "," 'evilnc-comment-operator
   "/" 'my-toggle-input-method
@@ -631,14 +501,21 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "aw" 'ace-swap-window
   "af" 'ace-maximize-window
   "ac" 'aya-create
+  "ae" 'my-aya-expand
+  "ah" 'my-aya-expand-from-history
+  "ad" 'aya-delete-from-history
   "pp" 'paste-from-x-clipboard ; used frequently
+  "xg" 'magit-status
+  "xp" 'magit-dispatch
+  "xd" 'magit-file-dispatch
   "sb" 'my-current-string-beginning
   "se" 'my-current-string-end
   "su" 'vundo
-  "vj" 'my-validate-json-or-js-expression
-  "kc" 'kill-ring-to-clipboard
+  "kc" 'my-kill-ring-to-clipboard
   "fn" 'cp-filename-of-current-buffer
+  "fc" 'cp-filename-and-content-of-current-buffer
   "fp" 'cp-fullpath-of-current-buffer
+  "fw" 'my-single-window-and-toggle-follow-mode
   "rp" 'cp-root-relative-path-of-current-buffer
   "dj" 'dired-jump ;; open the dired from current file
   "xo" 'ace-window
@@ -649,10 +526,10 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "kk" 'find-file-in-project-by-selected
   "kn" 'find-file-with-similar-name ; ffip v5.3.1
   "kd" 'find-directory-in-project-by-selected
-  "kf" 'find-file
   "k/" 'find-file-other-window
   "hf" 'find-function
-  "trm" 'get-term
+  "hh" 'hs-toggle-hiding ; hide&show code block
+  "tr" 'my-cleanup-buffer-safe
   "tff" 'toggle-frame-fullscreen
   "tfm" 'toggle-frame-maximized
   "ci" 'evilnc-comment-or-uncomment-lines
@@ -668,30 +545,31 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "wj" 'evil-window-down
   ;; }}
   "rv" 'my-rename-thing-at-point
+  "ag" 'ast-grep-rewrite
+  "as" 'ast-grep-search
   "nm" 'js2hl-add-namespace-to-thing-at-point
   "rb" 'evilmr-replace-in-buffer
-  "ts" 'evilmr-tag-selected-region ;; recommended
-  "rt" 'counsel-etags-recent-tag
-  "ft" 'counsel-etags-find-tag
-  "yy" 'my-counsel-browse-kill-ring
-  "cf" 'counsel-grep ; grep current buffer
-  "gf" 'my-counsel-git-find-file ; find file
-  "gg" 'my-counsel-git-grep ; quickest grep should be easy to press
+  "rt" 'fastctags-nav-recent-tag
+  "ft" 'fastctags-nav-find-tag
+  "yy" 'my-browse-kill-ring
+  "gf" 'my-git-find-file ; find file
+  "gg" 'my-git-grep ; quickest grep should be easy to press
   "gd" 'ffip-show-diff-by-description ;find-file-in-project 5.3.0+
-  "vv" 'my-evil-goto-definition ; frequently used
+  "vv" 'evil-goto-definition ; frequently used
   "sh" 'my-select-from-search-text-history
-  "rjs" 'run-js
+  "runjs" 'run-js
+  "runpy" 'run-python
   "jsr" 'js-comint-send-region
   "jsb" 'my-js-clear-send-buffer
   "bb" 'my-switch-to-previous-buffer
   "kb" 'kill-buffer-and-window
   "bk" 'kill-buffer-and-window
-  "ii" 'my-imenu-or-list-tag-in-current-file
+  "ii" 'consult-imenu
   ;; @see https://github.com/pidu/git-timemachine
   ;; p: previous; n: next; w:hash; W:complete hash; g:nth version; q:quit
   "tm" 'my-git-timemachine
   ;; toggle overview,  @see http://emacs.wordpress.com/2007/01/16/quick-and-dirty-code-folding/
-  "op" 'my-compile
+  "op" 'compile
   "c$" 'org-archive-subtree ; `C-c $'
   ;; org-do-demote/org-do-premote support selected region
   "c<" 'org-do-promote ; `C-c C-<'
@@ -699,15 +577,15 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "cxi" 'org-clock-in ; `C-c C-x C-i'
   "cxo" 'org-clock-out ; `C-c C-x C-o'
   "cxr" 'org-clock-report ; `C-c C-x C-r'
-  "qq" 'my-multi-purpose-grep
-  "dd" 'counsel-etags-grep-current-directory
+  "qq" 'fastctags-grep
+  "dd" 'fastctags-grep-current-directory
   "dc" 'my-grep-pinyin-in-current-directory
-  "rr" 'my-counsel-recentf
+  "dg" 'my-grep-pinyin-in-project
+  "rr" 'my-recentf
   "da" 'diff-lisp-mark-selected-text-as-a
   "db" 'diff-lisp-diff-a-and-b
   "di" 'evilmi-delete-items
   "si" 'evilmi-select-items
-  "jb" 'my-beautfiy-code
   "jp" 'my-print-json-path
   ;; {{ @see http://ergoemacs.org/emacs/emacs_pinky_2020.html
   ;; `keyfreq-show' proved sub-window operations happen most.
@@ -715,42 +593,24 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "x1" 'delete-other-windows
   "x2" 'split-window-vertically
   "x3" 'split-window-horizontally
-  "xq" 'delete-window
-  "xa" 'split-window-vertically
-  "xd" 'split-window-horizontally
   "s0" 'delete-window
   "s1" 'delete-other-windows
   "s2" 'split-window-vertically
   "s3" 'split-window-horizontally
-  "sq" 'delete-window
-  "sa" 'split-window-vertically
-  "sd" 'split-window-horizontally
   "oo" 'delete-other-windows
   ;; }}
   "cr" 'my-windows-setup
   "uu" 'my-transient-winner-undo
-  "fs" 'ffip-save-ivy-last
-  "fr" 'ivy-resume
-  "ss" 'my-swiper
+  "fr" 'cmd-rewind-resume
+  "vr" 'vertico-repeat
+  "ss" '(lambda () (interactive) (consult-line (my-selected-str t)))
   "sf" 'shellcop-search-in-shell-buffer-of-other-window
-  "fb" '(lambda ()
-          (interactive)
-          (my-ensure 'wucuo)
-          (let* ((wucuo-flyspell-start-mode "normal"))
-            (wucuo-spell-check-internal)))
+  "fb" 'my-spell-check-buffer
   "fe" 'flyspell-goto-next-error
   "fa" 'flyspell-auto-correct-word
-  "lb" 'langtool-check-buffer
-  "ll" 'langtool-goto-next-error
-  "pe" 'lazyflymake-goto-prev-error
-  "ne" 'lazyflymake-goto-next-error
   "og" 'org-agenda
 
   "otl" 'org-toggle-link-display
-  "oa" '(lambda ()
-          (interactive)
-          (my-ensure 'org)
-          (counsel-org-agenda-headlines))
   "ar" 'align-regexp
   "wrn" 'httpd-restart-now
   "wrd" 'httpd-restart-at-default-directory
@@ -764,16 +624,14 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "7" 'winum-select-window-7
   "8" 'winum-select-window-8
   "9" 'winum-select-window-9
-  "xm" 'counsel-M-x
+  "xm" 'execute-extended-command
   "xx" 'er/expand-region
-  ;; `counsel-find-file' has more actions (press "M-o" to trigger more actions)
-  "xf" (if (functionp 'counsel-find-file) 'counsel-find-file 'find-file)
+  "xb" 'consult-buffer
+  "xf" 'find-file
   "x/" 'find-file-other-window
-  "xb" 'ivy-switch-buffer-by-pinyin
   "xh" 'mark-whole-buffer
   "xk" 'kill-buffer
   "xs" 'save-buffer
-  "xc" 'my-switch-to-shell
   "xz" 'my-switch-to-shell
   "vf" 'my-vc-rename-file-and-buffer
   "vc" 'my-vc-copy-file-and-rename-buffer
@@ -783,10 +641,9 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "vg" 'vc-annotate ; 'C-x v g' in original
   "vm" 'vc-msg-show
   "v=" 'git-gutter:popup-hunk
-  "hh" 'cliphist-paste-item
+  "yp" 'cliphist-paste-item
   "yu" 'cliphist-select-item
-  "ih" 'my-git-goto-gutter ; use ivy-mode
-  "ir" 'ivy-resume
+  "ih" 'my-git-goto-gutter
   "ww" 'my-narrow-or-widen-dwim
   "wf" 'popup-which-function)
 ;; }}
@@ -808,7 +665,6 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
         (if (derived-mode-p 'diff-mode) (my-search-prev-diff-hunk)
           (my-search-prev-merge-conflict)))
   "dd" 'pwd
-  "mm" 'counsel-evil-goto-global-marker
   "mf" 'mark-defun
   "xc" 'save-buffers-kill-terminal ; not used frequently
   "ss" 'wg-create-workgroup ; save windows layout
@@ -818,19 +674,10 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "jj" 'scroll-other-window
   "kk" 'scroll-other-window-up
   "hh" 'my-random-favorite-color-theme
-  "hr" 'my-random-healthy-color-theme
+  "lt" 'my-load-theme
   "yy" 'my-hydra-zoom/body
   "ii" 'my-toggle-indentation
-  "g" 'my-hydra-git/body
-  "ur" 'gud-remove
-  "ub" 'gud-break
-  "uu" 'gud-run
-  "up" 'gud-print
-  "un" 'gud-next
-  "us" 'gud-step
-  "ui" 'gud-stepi
-  "uc" 'gud-cont
-  "uf" 'gud-finish)
+  "g" 'my-hydra-git/body)
 
 ;; {{ Use `;` as leader key, for searching something
 (general-create-definer my-semicolon-leader-def
@@ -862,17 +709,21 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
 (defun my-select-from-search-text-history ()
   "My select the history of text searching."
   (interactive)
-  (ivy-read "Search text history:" my-search-text-history
-            :action (lambda (item)
-                      (copy-yank-str item)
-                      (message "%s => clipboard & yank ring" item))))
+  (let* ((selected (completing-read "Search text history:" my-search-text-history)))
+    (when selected
+      (my-copy-yank-str selected)
+      (message "%s => clipboard & yank ring" selected))))
 
 (defun my-cc-isearch-string (&rest args)
-  "Add `isearch-string' into history.  ARGS is ignored."
+  "Add `isearch-string' into history with ARGS."
   (ignore args)
-  (and isearch-string
-       (> (length isearch-string) 0)
-       (push isearch-string my-search-text-history)))
+  (when (and isearch-string
+             (>= (length isearch-string) 3))
+    (setq my-search-text-history
+          (cons isearch-string
+                (delete isearch-string my-search-text-history)))
+    (when (> (length my-search-text-history) 100)
+      (setcdr (nthcdr 99 my-search-text-history) nil))))
 (advice-add 'evil-search-incrementally :after #'my-cc-isearch-string)
 (advice-add 'evil-search-word :after #'my-cc-isearch-string)
 (advice-add 'evil-visualstar/begin-search :after #'my-cc-isearch-string)
@@ -897,8 +748,10 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
                  '("#006fa0" . "#ffffff"))
                 (t
                  my-default-color))))
-    (set-face-background 'mode-line (car color))
-    (set-face-foreground 'mode-line (cdr color))))
+    (unless (equal (face-background 'mode-line) (car color))
+      (set-face-background 'mode-line (car color)))
+    (unless (equal (face-foreground 'mode-line) (cdr color))
+      (set-face-foreground 'mode-line (cdr color)))))
 (add-hook 'post-command-hook #'my-show-evil-state)
 ;; }}
 
@@ -916,7 +769,7 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
                      (regexp-quote (evilnc-html-comment-start)))))
     ;; current paragraph does contain html tag
     (and (>= (point) (car paragraph-region))
-             (string-match re line))))
+         (string-match re line))))
 
 (defun my-evilnc-comment-or-uncomment-paragraphs (&optional num)
   "Comment or uncomment NUM paragraphs which might contain html tags."
@@ -936,10 +789,9 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
 (defun my-imenu-comments ()
   "Imenu display comments."
   (interactive)
-  (my-ensure 'counsel)
   (when (fboundp 'evilnc-imenu-create-index-function)
     (let* ((imenu-create-index-function 'evilnc-imenu-create-index-function))
-      (counsel-imenu))))
+      (consult-imenu))))
 ;; }}
 
 ;; {{ `evil-matchit'
@@ -966,16 +818,6 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
 (my-run-with-idle-timer 4 #'evil-find-char-pinyin-mode)
 ;; }}
 
-;; ;; In insert mode, press "fg" in 0.3 second to trigger my-counsel-company
-;; ;; Run "grep fg english-words.txt", got "afghan".
-;; ;; "afgan" is rarely used when programming
-;; ;; Insert below code to ~/.custome.el if your really want this feature.
-;; ;; @see https://github.com/redguardtoo/emacs.d/issues/870 first
-;; (general-imap "f"
-;;   (general-key-dispatch 'self-insert-command
-;;     :timeout 0.3
-;;     "g" 'my-counsel-company))
-
 ;; press ",xx" to expand region
 ;; then press "char" to contract, "x" to expand
 (with-eval-after-load 'evil
@@ -983,18 +825,21 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   ;; replace undo-tree with undo-fu
   ;; @see https://github.com/emacs-evil/evil/issues/1074
   (setq evil-undo-system 'undo-redo)
-  (define-key evil-normal-state-map "u" 'undo-fu-only-undo)
-  (define-key evil-normal-state-map (kbd "C-r") 'undo-fu-only-redo)
+  (define-key evil-normal-state-map "u" #'undo-fu-only-undo)
+  (define-key evil-normal-state-map (kbd "C-r") #'undo-fu-only-redo)
   ;; @see https://www.reddit.com/r/emacs/comments/12arjtn/my_basic_keybinding_setup_for_emacs_with_evilmode/
   (define-key evil-normal-state-map "U" 'undo-fu-only-redo)
 
   ;; initial evil state per major mode
-  (dolist (p my-initial-evil-state-setup)
+  (dolist (p my-initial-evil-state-per-major-mode)
     (evil-set-initial-state (car p) (cdr p)))
+
+  (dolist (p my-initial-evil-state-per-buffer-name)
+    (push p evil-buffer-regexps))
 
   ;; evil re-assign "M-." to `evil-repeat-pop-next' which I don't use actually.
   ;; Restore "M-." to original binding command
-  (define-key evil-normal-state-map (kbd "M-.") 'xref-find-definitions)
+  (define-key evil-normal-state-map (kbd "M-.") #'xref-find-definitions)
   (setq expand-region-contract-fast-key "z")
   ;; @see https://bitbucket.org/lyro/evil/issue/360/possible-evil-search-symbol-forward
   ;; evil 1.0.8 search word instead of symbol
@@ -1031,10 +876,10 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
     :keymaps 'js2-mode-map)
 
   (my-javascript-leader-def
-    "de" 'js2-display-error-list
-    "nn" 'js2-next-error
-    "te" 'js2-mode-toggle-element
-    "tf" 'js2-mode-toggle-hide-functions))
+   "de" 'js2-display-error-list
+   "nn" 'js2-next-error
+   "te" 'js2-mode-toggle-element
+   "tf" 'js2-mode-toggle-hide-functions))
 
 (with-eval-after-load 'org-mode
   (general-create-definer my-org-leader-def
@@ -1044,8 +889,8 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
     :keymaps 'org-mode-map)
 
   (my-org-leader-def
-    "f" 'my-navigate-in-pdf
-    "g" 'my-open-pdf-goto-page))
+   "f" 'my-navigate-in-pdf
+   "g" 'my-open-pdf-goto-page))
 ;; }}
 
 
@@ -1072,14 +917,14 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "I prefer mixed Emacs&Vi style.  Run this function in \"~/.custom.el\"."
   (with-eval-after-load 'evil
     ;; TAB key still triggers `evil-ex-completion'.
-    (define-key evil-ex-completion-map (kbd "C-d") 'delete-char)
+    (define-key evil-ex-completion-map (kbd "C-d") #'delete-char)
 
     ;; use `my-search-evil-ex-history' to replace `evil-ex-command-window'
-    (define-key evil-ex-completion-map (kbd "C-f") 'forward-char)
-    (define-key evil-ex-completion-map (kbd "C-s") 'evil-ex-command-window)
+    (define-key evil-ex-completion-map (kbd "C-f") #'forward-char)
+    (define-key evil-ex-completion-map (kbd "C-s") #'evil-ex-command-window)
     ;; I use Emacs in terminal which may not support keybinding "C-r" or "M-n"
-    (define-key evil-ex-completion-map (kbd "C-r") 'my-search-evil-ex-history)
-    (define-key evil-ex-completion-map (kbd "M-n") 'my-search-evil-ex-history)))
+    (define-key evil-ex-completion-map (kbd "C-r") #'my-search-evil-ex-history)
+    (define-key evil-ex-completion-map (kbd "M-n") #'my-search-evil-ex-history)))
 ;; }}
 
 ;; @see https://github.com/redguardtoo/emacs.d/issues/955
@@ -1093,8 +938,16 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "Automatically copy the selected text into evil register.
 I'm not sure this is good idea.")
 (defun my-evil-visual-update-x-selection-hack (orig-func &rest args)
+  "Update x selection clipboard with ORIG-FUNC and ARGS."
   (when my-evil-enable-visual-update-x-selection
     (apply orig-func args)))
 (advice-add 'evil-visual-update-x-selection :around #'my-evil-visual-update-x-selection-hack)
 
+;; {{ Structured Navigation and Editing using treesit
+(define-key evil-normal-state-map (kbd "H") #'combobulate-navigate-previous)
+(define-key evil-normal-state-map (kbd "L") #'combobulate-navigate-next)
+(define-key evil-normal-state-map (kbd "M") #'combobulate-navigate-up)
+;; }}
+
 (provide 'init-evil)
+;;; init-evil.el ends here

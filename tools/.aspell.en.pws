@@ -1,6 +1,7 @@
-personal_ws-1.1 en 343
+personal_ws-1.1 en 359
 acodec
 adoc
+aider
 alist
 alsa
 ansi
@@ -9,6 +10,7 @@ args
 ascii
 asciidoc
 aspell
+ast
 async
 auth
 autoload
@@ -23,11 +25,13 @@ bbdb
 beautfiy
 bigdict
 bigword
+binfmt
 blockquote
 camelcase
 cands
 capf
 capitaomorte
+chcp
 chinese
 cli
 cliphist
@@ -62,6 +66,7 @@ dir
 dired
 diredext
 dirname
+divsvgm
 djhtml
 djview
 djvu
@@ -95,6 +100,7 @@ esup
 etags
 eval
 evilnc
+exe
 facebookmail
 fasd
 fastdef
@@ -106,7 +112,9 @@ firefox
 flycheck
 flymake
 flyspell
+formatter
 frontend
+fs
 fullpath
 fullscreen
 func
@@ -114,11 +122,13 @@ gc
 gclip
 gemfile
 gemspec
+gitconfig
 github
 globals
 gmail
 goto
 gpath
+gptel
 gradle
 greatdict
 grtags
@@ -141,6 +151,7 @@ imenu
 impl
 importmagic
 init
+interop
 isearch
 ispell
 javascript
@@ -160,7 +171,6 @@ keysnail
 lang
 langdao
 langtool
-lazyflymake
 libreoffice
 libxml
 linebreak
@@ -170,6 +180,7 @@ linum
 linux
 localelpa
 lsp
+macos
 magit
 mailcap
 makefile
@@ -230,6 +241,7 @@ powrprof
 premote
 prev
 privoxy
+proc
 profiler
 prog
 programmically
@@ -263,6 +275,7 @@ savehist
 scss
 sdcv
 setq
+sg
 sgml
 shellcop
 shimgvw
@@ -279,7 +292,9 @@ subtree
 subword
 sudo
 swiper
+sy
 symlinks
+sys
 sysctl
 texlive
 textobj

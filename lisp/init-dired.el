@@ -1,22 +1,9 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
-(defun diredext-exec-git-command-in-shell (command &optional arg file-list)
-  "Run a shell command `git COMMAND`' on the marked files.
-If no files marked, always operate on current line in dired-mode."
-  (interactive
-   (let* ((files (dired-get-marked-files t current-prefix-arg)))
-     (list
-      ;; Want to give feedback whether this file or marked files are used:
-      (dired-read-shell-command "git command on %s: " current-prefix-arg files)
-      current-prefix-arg
-      files)))
-  (unless (string-match "[*?][ \t]*\\'" command)
-    (setq command (concat command " *")))
-  (setq command (concat "git " command))
-  (dired-do-shell-command command arg file-list)
-  (message command))
+;;; Code:
 
 (defun my-file-usage ()
+  "Show file usage in current directory."
   (interactive)
   (message (shell-command-to-string "du -kh")))
 
@@ -41,21 +28,21 @@ If no files marked, always operate on current line in dired-mode."
                     (setq ediff-after-quit-hook-internal nil)
                     (set-window-configuration wnd)))))
      (t
-      (error "no more than 2 files should be marked")))))
+      (error "No more than 2 files should be marked")))))
 
 
 (defun my-dired-support-program (program pattern)
   "External PROGRAM can open files matching PATTERN."
   (push (list pattern program) dired-guess-shell-alist-user))
 
-;; Run mplayer on multiple videos
+;; Run Media Player on multiple videos
 (setq async-shell-command-buffer 'new-buffer)
 
 (with-eval-after-load 'dired-x
-  (my-dired-support-program (my-guess-mplayer-path)
+  (my-dired-support-program (my-guess-media-player-path)
                             (my-file-extensions-to-regexp my-media-file-extensions))
 
-  (my-dired-support-program (if *unix* "zathura" "open")
+  (my-dired-support-program (if my-linux-p "open")
                             (my-file-extensions-to-regexp '("pdf"
                                                             "pdf.gz"
                                                             "dvi"
@@ -68,10 +55,10 @@ If no files marked, always operate on current line in dired-mode."
                                                             "zip"
                                                             "7z")))
 
-  (my-dired-support-program (if *unix* "feh" "open")
+  (my-dired-support-program (if my-linux-p "feh -F" "open")
                             (my-file-extensions-to-regexp my-image-file-extensions))
 
-  (my-dired-support-program (if *unix* "libreoffice" "open")
+  (my-dired-support-program (if my-linux-p "libreoffice" "open")
                             (my-file-extensions-to-regexp '("doc"
                                                             "docx"
                                                             "xls"
@@ -102,7 +89,7 @@ If no files marked, always operate on current line in dired-mode."
   (when (cl-find-if (lambda (regexp)
                       (let ((case-fold-search t))
                         (string-match regexp default-directory)))
-                my-dired-new-file-first-dirs)
+                    my-dired-new-file-first-dirs)
     (setq dired-actual-switches "-lat"))
 
   (dired-hide-details-mode 1)
@@ -110,15 +97,14 @@ If no files marked, always operate on current line in dired-mode."
   (unless dired-subdir-alist (dired-build-subdir-alist))
   (local-set-key  "r" 'dired-up-directory)
   (local-set-key  "e" 'my-ediff-files)
-  (local-set-key  "/" 'dired-isearch-filenames)
-  (local-set-key  "\\" 'diredext-exec-git-command-in-shell))
+  (local-set-key  "/" 'dired-isearch-filenames))
 (add-hook 'dired-mode-hook 'my-dired-mode-hook-setup)
 
 ;; https://www.emacswiki.org/emacs/EmacsSession which is easier to use
 ;; See `session-globals-regexp'
 ;; If the variable is named like "*-history", it will be *automatically* saved.
 (defvar my-dired-directory-history nil
-  "Recent directories accessed by dired.")
+  "Recent directories accessed by Dired.")
 
 (defvar my-dired-exclude-directory-regexp nil
   "Dired directories matching this regexp are not added into directory history.")
@@ -141,18 +127,19 @@ If N is not nil, only list directories in current project."
   (interactive "P")
   (unless recentf-mode (recentf-mode 1))
   (let* ((cands (cl-remove-if-not
-                 #'file-exists-p
+                 #'my-file-exists-p
                  (delete-dups
                   (append my-dired-directory-history
                           (mapcar 'file-name-directory recentf-list)
                           (and my-shell-directory-history-function
                                (funcall my-shell-directory-history-function))))))
-         (root-dir (if (ffip-project-root) (file-truename (ffip-project-root)))))
+         (root (ffip-project-root))
+         (root-dir (if root (file-truename root))))
 
     (when (and n root-dir)
       ;; return directories in project root
       (setq cands
-            (cl-remove-if-not (lambda (f) (path-in-directory-p f root-dir)) cands)))
+            (cl-remove-if-not (lambda (f) (file-in-directory-p f root-dir)) cands)))
 
     (when my-dired-exclude-directory-regexp
       (setq cands
@@ -172,19 +159,14 @@ If N is not nil, only list directories in current project."
   ;; It's similar to windows commander.
   (setq dired-dwim-target t)
 
-  ;; @see http://blog.twonegatives.com/post/19292622546/dired-dwim-target-is-j00-j00-magic
-  ;; op open two new dired buffers side-by-side and give your new-found automagic power a whirl.
-  ;; Now combine that with a nice window configuration stored in a register and you’ve got a pretty slick work flow.
-  (setq dired-dwim-target t)
-
   (my-ensure 'dired-x)
   (my-ensure 'dired-aux) ; for `dired-dwim-target-directory'
 
   (defun my-dired-basename ()
     (file-name-base (car (dired-get-marked-files 'no-dir))))
 
-  (defun my-mplayer-subtitle-option (subtitle directory)
-    "Return mplayer option from SUBTITLE under DIRECTORY."
+  (defun my-media-player-subtitle-option (subtitle directory)
+    "Return media player option from SUBTITLE under DIRECTORY."
     (or (when subtitle
           (let* ((vobsub-p (string-match "\.sub$" subtitle))
                  (opt (if vobsub-p "-vobsub" "-sub"))
@@ -197,14 +179,14 @@ If N is not nil, only list directories in current project."
         ""))
 
   (defun my-detect-subtitle (subtitle &optional search-in-dir)
-    "Find SUBTITLE file and return mplayer option.
+    "Find SUBTITLE file and return media player option.
 If SEARCH-IN-DIR is t, try to find the subtitle by searching in directory."
     (let* ((sub-directory "Subs")
            (subtitle-dir (file-name-as-directory (concat default-directory sub-directory)))
            rlt)
       (cond
        ((file-exists-p (concat subtitle-dir subtitle))
-        (setq rlt (my-mplayer-subtitle-option subtitle sub-directory)))
+        (setq rlt (my-media-player-subtitle-option subtitle sub-directory)))
        ((and search-in-dir
              (file-exists-p subtitle-dir)
              (fboundp 'string-distance))
@@ -228,15 +210,15 @@ If SEARCH-IN-DIR is t, try to find the subtitle by searching in directory."
               (when (< distance min-distance)
                 (setq min-distance distance)
                 (setq found f)))
-            (setq rlt (my-mplayer-subtitle-option found sub-directory))))))
+            (setq rlt (my-media-player-subtitle-option found sub-directory))))))
       rlt))
 
   (defun my-dired-guess-default-hack (orig-func &rest args)
-    "Detect subtitles for mplayer."
+    "Detect subtitles for media player."
     (let* ((rlt (apply orig-func args)))
       (when (and (stringp rlt)
-                 (string-match "^mplayer .*-quiet" rlt))
-        ;; append subtitle to mplayer cli
+                 (string-match "^mpv .*-quiet" rlt))
+        ;; append subtitle to media player cli
         (setq rlt
               (format "%s %s"
                       rlt
@@ -261,22 +243,23 @@ If SEARCH-IN-DIR is t, try to find the subtitle by searching in directory."
 
        (t
         (when (and (file-directory-p file)
-                   ;; don't add directory when user pressing "^" in `dired-mode'
-                   (not (string-match "\\.\\." file)))
+                   ;; directories like ".." or "." are excluded
+                   (not (string-match "\\.\\.\\|/\\.$\\|1080p\\|720p\\|480p" file)))
           (unless (and my-dired-exclude-directory-regexp
                        (string-match my-dired-exclude-directory-regexp file))
-            ;; clean up old items in `my-dired-directory-history'
-            ;; before adding new item
+            ;; clean up `my-dired-directory-history' before adding new item
             (setq my-dired-directory-history
-                  (cl-remove-if-not #'file-exists-p my-dired-directory-history))
+                  (cl-remove-if-not #'my-file-exists-p my-dired-directory-history))
 
             ;; add current directory into history
-            (push file my-dired-directory-history)))
+            (unless (or (string-match "/\\.$" file) (member file my-dired-directory-history))
+              (push file my-dired-directory-history))))
+
         (apply orig-func args)))))
   (advice-add 'dired-find-file :around #'my-dired-find-file-hack)
 
   (defun my-dired-do-async-shell-command-hack (orig-func &rest args)
-    "Mplayer scan dvd-ripped directory in dired correctly."
+    "Media player scan dvd-ripped directory in dired correctly."
     (let* ((command (nth 0 args))
            (arg (nth 1 args))
            (file-list (nth 2 args))
@@ -287,13 +270,13 @@ If SEARCH-IN-DIR is t, try to find the subtitle by searching in directory."
        ;; play dvd directory
        ((file-directory-p first-file)
         (async-shell-command (format "%s -dvd-device %s dvd://1 dvd://2 dvd://3 dvd://4 dvd://1 dvd://5 dvd://6 dvd://7 dvd://8 dvd://9"
-                                     (my-guess-mplayer-path)
+                                     (my-guess-media-player-path)
                                      first-file)))
        (t
         (apply orig-func args)))))
   (advice-add 'dired-do-async-shell-command :around #'my-dired-do-async-shell-command-hack)
 
-  (unless *is-a-mac*
+  (unless my-macos-p
     ;; sort file names (numbered) in dired
     ;; @see https://emacs.stackexchange.com/questions/5649/sort-file-names-numbered-in-dired/5650#5650
     ;; "-1" options breaks dired on mac sometimes
@@ -305,12 +288,13 @@ If SEARCH-IN-DIR is t, try to find the subtitle by searching in directory."
   "Make my computer sleep now."
   (interactive)
   (let* ((cmd (cond
-               (*cygwin*
+               (my-cygwin-p
                 "rundll32.exe PowrProf.dll,SetSuspendState")
-               (*is-a-mac*
+               (my-macos-p
                 "pmset sleepnow")
                (t
                 "sudo pm-suspend"))))
     (shell-command cmd)))
 
 (provide 'init-dired)
+;;; init-dired.el ends here

@@ -1,5 +1,7 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
+;;; Code:
+
 ;; some cool org tricks
 ;; @see http://emacs.stackexchange.com/questions/13820/inline-verbatim-and-code-with-quotes-in-org-mode
 
@@ -13,10 +15,10 @@
 
   ;; Show the clocked-in task - if any - in the header line
   (defun my-show-org-clock-in-header-line ()
-    (setq-default header-line-format '((" " org-mode-line-string " "))))
+    (setq header-line-format '((" " org-mode-line-string " "))))
 
   (defun my-hide-org-clock-from-header-line ()
-    (setq-default header-line-format nil))
+    (setq header-line-format nil))
 
   (add-hook 'org-clock-in-hook 'my-show-org-clock-in-header-line)
   (add-hook 'org-clock-out-hook 'my-hide-org-clock-from-header-line)
@@ -29,19 +31,6 @@
 (setq org2nikola-output-root-directory "~/.config/nikola")
 ;; }}
 
-(defun org-demote-or-promote (&optional is-promote)
-  "Demote or promote current org tree."
-  (interactive "P")
-  (save-excursion
-    (beginning-of-line)
-    (unless (or (region-active-p)
-                (let ((line (thing-at-point 'line t)))
-                  (and (string-match "^\\*+ $" line) ;; is node only one spaced
-                       (= (point) (- (point-max) (length line))) ;; is line at EOF
-                       )))
-      (org-mark-subtree)))
-  (if is-promote (org-do-promote) (org-do-demote)))
-
 ;; {{ @see http://orgmode.org/worg/org-contrib/org-mime.html
 (with-eval-after-load 'org-mime
   (setq org-mime-export-options '(:section-numbers nil :with-author nil :with-toc nil))
@@ -53,18 +42,8 @@
   (add-hook 'org-mime-html-hook 'org-mime-html-hook-setup))
 ;; }}
 
-(defun my-imenu-create-index-function-no-org-link ()
-  "Imenu index function which returns items without org link."
-  (let (rlt label marker)
-    (dolist (elem (imenu-default-create-index-function))
-      (cond
-       ((and (setq label (car elem)) (setq marker (cdr elem)))
-        (push (cons (replace-regexp-in-string "\\[\\[[^ ]+\\]\\[\\|\\]\\]" "" label) marker) rlt))
-       (t
-        (push elem rlt))))
-    (nreverse rlt)))
-
 (defun org-mode-hook-setup ()
+  "Set up `org-mode'."
   (unless (my-buffer-file-temp-p)
     (setq-local evil-auto-indent nil)
 
@@ -81,29 +60,29 @@
     ;; default `org-indent-line' inserts extra spaces at the beginning of lines
     (setq-local indent-line-function 'indent-relative)
 
-    ;; `imenu-create-index-function' is automatically buffer local
-    (setq imenu-create-index-function 'my-imenu-create-index-function-no-org-link)
-
     ;; display wrapped lines instead of truncated lines
-    (setq truncate-lines nil)
-    (setq word-wrap t)))
+    (setq-local truncate-lines nil)
+    (setq-local word-wrap t)))
 (add-hook 'org-mode-hook 'org-mode-hook-setup)
 
 (defvar my-pdf-view-from-history nil
-  "PDF view FROM history which is List of (pdf-path . page-number).")
+  "PDF view FROM history as a list of PDF path and page strings.")
 
 (defvar my-pdf-view-to-history nil
-  "PDF view TO history which is List of (pdf-path . page-number).")
+  "PDF view TO history as a list of PDF path and page strings.")
 
 (with-eval-after-load 'org
+  (my-ensure 'imenu) ; set up org imenu function
   ;; {{
   (defvar my-org-src--saved-temp-window-config nil
     "Window layout before edit special element.")
   (defun my-org-edit-special (&optional arg)
-    (ignore arg)
     "Save current window layout before `org-edit' buffer is open.
 ARG is ignored."
-    (setq my-org-src--saved-temp-window-config (current-window-configuration)))
+    (ignore arg)
+    (unless my-org-src--saved-temp-window-config
+      (setq my-org-src--saved-temp-window-config
+            (current-window-configuration))))
 
   (defun my-org-edit-src-exit ()
     "Restore the window layout that was saved before `org-edit-special' is called."
@@ -116,6 +95,11 @@ ARG is ignored."
   (advice-add 'org-edit-special :before 'my-org-edit-special)
   (advice-add 'org-edit-src-exit :after 'my-org-edit-src-exit)
   ;; }}
+
+  ;; for `org-latex-preview', cli tool dvisvgm is required.
+  (setq org-preview-latex-default-process 'dvisvgm) ; dvi => svg
+  ;; (setq org-latex-preview-auto-mode t) ; may hang GUI emacs
+  (plist-put org-format-latex-options :scale 2.0) ; adjust svg image in `org-latex-preview'
 
   (my-ensure 'org-clock)
 
@@ -170,7 +154,7 @@ ARG is ignored."
   (defun my-setup-odt-org-convert-process ()
     (interactive)
     (let* ((cmd "/Applications/LibreOffice.app/Contents/MacOS/soffice"))
-      (when (and *is-a-mac* (file-exists-p cmd))
+      (when (and my-macos-p (file-exists-p cmd))
         ;; org v8
         (setq org-odt-convert-processes
               '(("LibreOffice" "/Applications/LibreOffice.app/Contents/MacOS/soffice --headless --convert-to %f%x --outdir %d %i"))))))
@@ -197,16 +181,18 @@ ARG is ignored."
   ;; {{ org-babel
   (org-babel-do-load-languages
    'org-babel-load-languages
-   '((emacs-lisp . t)
+   `((emacs-lisp . t)
+     (julia . t)
      (python . t)
      (C . t)
      (lisp . t)
-     (java . t)
-     (perl . t)
      (latex . t)
      (shell . t)
      (lua . t)
-     (js . t)))
+     (js . t)
+     ,@(when  (and (or my-linux-p my-wsl-p) (executable-find "jupyter"))
+         '((jupyter . t)))))
+
   ;; disable prompt when executing code block in org mode
   (setq org-confirm-babel-evaluate nil)
   ;; }}
@@ -236,7 +222,7 @@ ARG is ignored."
         org-outline-path-complete-in-steps nil
         org-todo-keywords (quote ((sequence "TODO(t)" "STARTED(s)" "|" "DONE(d!/!)")
                                   (sequence "WAITING(w@/!)" "SOMEDAY(S)" "PROJECT(P@)" "|" "CANCELLED(c@/!)")))
-        org-imenu-depth 9))
+        org-imenu-depth 5))
 
 ;; executing sage in org babel
 (with-eval-after-load 'ob-sagemath
@@ -247,3 +233,4 @@ ARG is ignored."
   (add-hook 'sage-shell-after-prompt-hook #'sage-shell-view-mode))
 
 (provide 'init-org)
+;;; init-org.el ends here

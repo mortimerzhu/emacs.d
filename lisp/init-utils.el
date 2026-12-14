@@ -2,6 +2,8 @@
 
 ;; Please note functions here could be used in ~/.custom.el
 
+;;; Code:
+
 (defun local-require (pkg)
   "Require PKG in site-lisp directory."
   (unless (featurep pkg)
@@ -19,6 +21,19 @@
     (condition-case nil
         (require feature)
       (error nil))))
+
+(defun my-file-exists-p (file)
+  "Detect if a local or remote FILE exists."
+  (my-ensure 'tramp)
+  (cond
+   ((tramp-tramp-file-p file)
+    (when (process-live-p
+           (tramp-get-connection-process
+            (tramp-dissect-file-name file)))
+      (file-exists-p file)))
+
+   (t
+    (file-exists-p file))))
 
 (defun my-hostname ()
   "Return stripped output of cli program hostname."
@@ -47,7 +62,7 @@
          (cands (my-nonempty-lines output)))
     (delq nil (delete-dups cands))))
 
-(defun run-cmd-and-replace-region (cmd)
+(defun my-run-cmd-and-replace-region (cmd)
   "Run CMD in shell on selected region or current buffer.
 Then replace the region or buffer with cli output."
   (let* ((orig-point (point))
@@ -55,14 +70,6 @@ Then replace the region or buffer with cli output."
          (e (if (region-active-p) (region-end) (point-max))))
     (shell-command-on-region b e cmd nil t)
     (goto-char orig-point)))
-
-(defun my-use-tags-as-imenu-function-p ()
-  "Can use tags file to build imenu function"
-  (my-ensure 'counsel-etags)
-  (and (locate-dominating-file default-directory "TAGS")
-       ;; latest universal ctags has built in parser for javascript/typescript
-       (counsel-etags-universal-ctags-p "ctags")
-       (memq major-mode '(typescript-mode js-mode javascript-mode))))
 
 ;; {{ copied from http://ergoemacs.org/emacs/elisp_read_file_content.html
 (defun my-get-string-from-file (file)
@@ -91,7 +98,7 @@ Then replace the region or buffer with cli output."
 (defun my-add-auto-mode (mode &rest patterns)
   "Add entries to `auto-mode-alist' to use MODE for given file PATTERNS."
   (dolist (pattern patterns)
-    (push (cons pattern mode) auto-mode-alist)))
+    (add-to-list 'auto-mode-alist (cons pattern mode))))
 
 (defun my-add-interpreter-mode (mode &rest patterns)
   "Add entries to `interpreter-mode-alist' to use MODE for given file PATTERNS."
@@ -107,23 +114,8 @@ Then replace the region or buffer with cli output."
   (let* ((face (get-text-property (or position (point)) 'face)))
     (unless (keywordp (car-safe face)) (list face))))
 
-;; String utilities missing from core emacs
-(defun string-all-matches (regex str &optional group)
-  "Find matches for REGEX in STR, returning the full match or GROUP."
-  (let ((result nil)
-        (pos 0)
-        (group (or group 0)))
-    (while (string-match regex str pos)
-      (push (match-string group str) result)
-      (setq pos (match-end group)))
-    result))
-
-(defun path-in-directory-p (file directory)
-  "FILE is in DIRECTORY."
-  (let* ((pattern (concat "^" (file-name-as-directory directory))))
-    (if (string-match pattern file) file)))
-
 (defun my-prepare-candidate-fit-into-screen (s)
+  "Fit string S into screen."
   (let* ((w (frame-width))
          ;; display kill ring item in one line
          (key (replace-regexp-in-string "[ \t]*[\n\r]+[ \t]*" "\\\\n" s)))
@@ -135,18 +127,18 @@ Then replace the region or buffer with cli output."
     (cons key s)))
 
 (defun my-select-from-kill-ring (fn)
-  "If N > 1, yank the Nth item in `kill-ring'.
-If N is nil, use `ivy-mode' to browse `kill-ring'."
+  "Browse `kill-ring' with `completing-read' and call FN on selected item."
   (interactive "P")
-  (let* ((candidates (cl-remove-if
-                       (lambda (s)
-                         (or (< (length s) 5)
-                             (string-match "\\`[\n[:blank:]]+\\'" s)))
-                       (delete-dups kill-ring)))
-          (ivy-height (/ (frame-height) 2)))
-     (ivy-read "Browse `kill-ring':"
-               (mapcar #'my-prepare-candidate-fit-into-screen candidates)
-               :action fn)))
+  (let* ((vertico-sort-function nil)
+         (candidates (cl-remove-if
+                      (lambda (s)
+                        (or (< (length s) 5)
+                            (string-match "\\`[\n[:blank:]]+\\'" s)))
+                      (delete-dups kill-ring)))
+         (cands (mapcar #'my-prepare-candidate-fit-into-screen candidates))
+         (selected (completing-read "Browse `kill-ring': " cands)))
+    (when selected
+      (funcall fn (assoc selected cands)))))
 
 (defun my-delete-selected-region ()
   "Delete selected region."
@@ -155,7 +147,6 @@ If N is nil, use `ivy-mode' to browse `kill-ring'."
 
 (defun my-insert-str (str)
   "Insert STR into current buffer."
-  ;; ivy8 or ivy9
   (if (consp str) (setq str (cdr str)))
   ;; evil-mode?
   (if (and (functionp 'evil-normal-state-p)
@@ -171,22 +162,16 @@ If N is nil, use `ivy-mode' to browse `kill-ring'."
   (insert str)
   str)
 
-(defun my-line-str (&optional line-end)
-  (buffer-substring-no-properties (line-beginning-position)
-                                  (if line-end line-end (line-end-position))))
-
-(defun my-is-in-one-line (b e)
-  (save-excursion
-    (goto-char b)
-    (and (<= (line-beginning-position) b)
-         (<= e (line-end-position)))))
-
 (defun my-buffer-str ()
+  "Return content of current buffer."
   (buffer-substring-no-properties (point-min) (point-max)))
 
-(defun my-selected-str ()
-  "Get string of selected region."
-  (buffer-substring-no-properties (region-beginning) (region-end)))
+(defun my-selected-str (&optional regex-quote-p)
+  "Get string of selected region.
+When REGEX-QUOTE-P is not nil, `regex-quote' the string."
+  (when (region-active-p)
+    (let* ((str (buffer-substring-no-properties (region-beginning) (region-end))))
+      (if regex-quote-p (regexp-quote str) str))))
 
 (defun my-use-selected-string-or-ask (&optional hint)
   "Use selected region or ask for input.
@@ -199,33 +184,10 @@ If HINT is empty, use symbol at point."
    (t
     (read-string hint))))
 
-(defun delete-this-file ()
-  "Delete the current file, and kill the buffer."
-  (interactive)
-  (or (buffer-file-name) (error "No file is currently being edited"))
-  (when (yes-or-no-p (format "Really delete '%s'?"
-                             (file-name-nondirectory buffer-file-name)))
-    (delete-file (buffer-file-name))
-    (kill-this-buffer)))
+(defvar my-load-user-customized-major-mode-hook t
+  "This flag is set to nil when exporting org file's code snippet.")
 
-(defun rename-this-file-and-buffer (new-name)
-  "Renames both current buffer and file it's visiting to NEW-NAME."
-  (interactive "sNew name: ")
-  (let ((name (buffer-name))
-        (filename (buffer-file-name)))
-    (unless filename
-      (error "Buffer '%s' is not visiting a file!" name))
-    (if (get-buffer new-name)
-        (message "A buffer named '%s' already exists!" new-name)
-      (progn
-        (rename-file filename new-name 1)
-        (rename-buffer new-name)
-        (set-visited-file-name new-name)
-        (set-buffer-modified-p nil)))))
-
-(defvar my-load-user-customized-major-mode-hook t)
-
-(defun buffer-too-big-p ()
+(defun my-buffer-too-big-p ()
   "Test if current buffer is too big."
   ;; 5000 lines
   (> (buffer-size) (* 5000 80)))
@@ -256,8 +218,8 @@ If HINT is empty, use symbol at point."
       ;; file is create from temp directory
       (setq rlt t))
 
-     ((and (string-match "\.html$" f)
-           (file-exists-p (replace-regexp-in-string "\.html$" ".org" f)))
+     ((and (string-match "\\.html\\'" f)
+           (file-exists-p (replace-regexp-in-string "\\.html\\'" ".org" f)))
       ;; file is a html file exported from org-mode
       (setq rlt t))
 
@@ -268,72 +230,59 @@ If HINT is empty, use symbol at point."
       (setq rlt nil)))
     rlt))
 
-(defvar my-mplayer-extra-opts ""
-  "Extra options for mplayer (ao or vo setup).
-For example, you can '(setq my-mplayer-extra-opts \"-fs -ao alsa -vo vdpau\")'.")
+(defvar my-media-player-extra-opts ""
+  "Extra options for media player (ao or vo setup).
+For example, you can '(setq my-media-player-extra-opts \"-fs -ao alsa -vo vdpau\")'.")
 
-(defun my-guess-mplayer-path ()
-  "Guess cli program mplayer's path."
-  (let* ((program "mplayer")
+(defun my-guess-media-player-path ()
+  "Guess media player path."
+  (let* ((program "mpv")
          (common-opts "-fs -quiet"))
     (cond
-     (*is-a-mac*
+     ((and (or my-macos-p my-linux-p) (not my-wsl-p))
       (cond
-       ((executable-find "mplayer")
-        (setq program "mplayer"))
+       ((executable-find "mpv")
+        (setq program "mpv"))
        (t
-        (setq program "open")))
+        (setq program "open"))))
 
-      (setq program "mplayer"))
-
-     (*linux*
-      (setq program "mplayer -stop-xscreensaver"))
-
-     (*cygwin*
-      (if (file-executable-p "/cygdrive/c/mplayer/mplayer.exe")
-          (setq program "/cygdrive/c/mplayer/mplayer.exe")
-        (setq program "/cygdrive/d/mplayer/mplayer.exe")))
-
-     (*win64*
+     (my-win64-p
       (cond
-       ((file-executable-p "c:/mplayer/mplayer.exe")
-        (setq program "c:/mplayer/mplayer.exe"))
-       ((file-executable-p "d:/mplayer/mplayer.exe")
-        (setq program "d:/mplayer/mplayer.exe"))
-       ((file-executable-p "c:/Program Files/mplayer/mplayer.exe")
-        (setq program "\"c:/Program Files/mplayer/mplayer.exe\""))
-       ((file-executable-p "d:/Program Files/mplayer/mplayer.exe")
-        (setq program "\"d:/Program Files/mplayer/mplayer.exe\""))
-       ((file-executable-p "c:/mpv/mpv.exe")
-        (setq program "c:/mpv/mpv.exe"))
-       ((file-executable-p "d:/mpv/mpv.exe")
-        (setq program "d:/mpv/mpv.exe"))
-       ((file-executable-p "c:/Program Files/mpv/mpv.exe")
-        (setq program "\"c:/Program Files/mpv/mpv.exe\""))
-       ((file-executable-p "d:/Program Files/mpv/mpv.exe")
-        (setq program "\"d:/Program Files/mpv/mpv.exe\""))
+       ((file-executable-p "c:/Program Files/MPV Player/mpv.exe")
+        (setq program "\"c:/Program Files/MPV Player/mpv.exe\""))
+       ((file-executable-p "d:/Program Files/MPV Player/mpv.exe")
+        (setq program "\"d:/Program Files/MPV Player/mpv.exe\""))
        (t
-        (error "Can't find media player."))))
+        (error "Can't find media player"))))
 
+
+     (my-wsl-p
+      (cond
+       ((file-executable-p "/mnt/c/Program Files/MPV Player/mpv.exe")
+        (setq program "\"/mnt/c/Program Files/MPV Player/mpv.exe\""))
+       ((file-executable-p "/mnt/d/Program Files/MPV Player/mpv.exe")
+        (setq program "\"/mnt/d/Program Files/MPV Player/mpv.exe\""))
+       (t
+        (error "Can't find media player"))))
 
      (t
       (error "Can't find any media player!")))
 
-    (unless (string-match "mplayer" program)
+    (unless (string-match "mpv" program)
       (setq common-opts ""))
-    (format "%s %s %s" program common-opts my-mplayer-extra-opts)))
+    (format "%s %s %s" program common-opts my-media-player-extra-opts)))
 
 (defun my-guess-image-viewer-path (image &optional stream-p)
   "How to open IMAGE which could be STREAM-P."
   (cond
-   (*is-a-mac*
+   (my-macos-p
     (format "open %s &" image))
 
-   (*linux*
+   (my-linux-p
     (if stream-p (format "curl -L %s | feh -F - &" image)
       (format "feh -F %s &" image)))
 
-   (*cygwin*
+   (my-cygwin-p
     "feh -F")
 
    (t ; windows
@@ -345,83 +294,80 @@ For example, you can '(setq my-mplayer-extra-opts \"-fs -ao alsa -vo vdpau\")'."
   "Get clipboard content."
   (let (powershell-program)
     (cond
-     ;; Windows
-     ((and *win64* (fboundp 'w32-get-clipboard-data))
-      ;; `w32-set-clipboard-data' makes `w32-get-clipboard-data' always return null
-      (w32-get-clipboard-data))
-
-     ;; Windows 10
-     ((and *win64* (setq powershell-program (executable-find "powershell.exe")))
+     ;; Windows 10 and WSL
+     ((and my-wsl-p (setq powershell-program (my-get-powershell-exe)))
       (string-trim-right
        (with-output-to-string
          (with-current-buffer standard-output
-           (call-process powershell-program nil t nil "-command" "Get-Clipboard")))))
+           ;; force Powershell output into utf-8 encoding
+           (call-process powershell-program nil t nil "-command" "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard")
+           (delete-trailing-whitespace)))))
 
-     (*cygwin*
-      (string-trim-right (shell-command-to-string "cat /dev/clipboard")))
-
-     ;; xclip can handle
+     ;; let xclip.el handle clipboard
      (t
       (xclip-get-selection 'clipboard)))))
 
 (defvar my-ssh-client-user nil
   "User name of ssh client.")
 
-(defun my-send-string-to-cli-stdin (string program)
-  "Send STRING to cli PROGRAM's stdin."
-  (with-temp-buffer
-    (insert string)
-    (call-process-region (point-min) (point-max) program)))
-
-(defun my-write-string-to-file (string file)
-  "Write STRING to FILE."
-  (with-temp-buffer
-    (insert string)
-    (write-region (point-min) (point-max) file)))
+(defun my-get-powershell-exe ()
+  "Get powershell.exe on Windows."
+  (or (executable-find "powershell.exe")
+      (executable-find "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")))
 
 (defun my-pclip (str-val)
-  "Put STR-VAL into clipboard."
-  (let* (win64-clip-program
-         ssh-client)
+  "Put STR-VAL into clipboard.
+Supports: Windows/WSL (clip.exe), Cygwin, macOS (via SSH), and xclip."
+  (let (win64-clip-program
+        ssh-client)
     (cond
-     ;; Windows 10
-     ((and *win64* (setq win64-clip-program (executable-find "clip.exe")))
-      (my-send-string-to-cli-stdin str-val win64-clip-program))
+     ;;  Windows 10+ / WSL
+     ((and my-wsl-p
+           (setq win64-clip-program (my-get-powershell-exe)))
+      (let* ((b64 (base64-encode-string (encode-coding-string str-val 'utf-8) t))
+             (ps-cmd (concat "$b64 = [Console]::In.ReadToEnd(); "
+                             "$text = [System.Text.Encoding]::UTF8.GetString("
+                             "[System.Convert]::FromBase64String($b64)); "
+                             "Set-Clipboard -Value $text")))
+        (with-temp-buffer
+          (insert b64)
+          (let* ((coding-system-for-write 'us-ascii-unix)
+                 (status
+                  (call-process-region (point-min)
+                                       (point-max)
+                                       win64-clip-program
+                                       nil
+                                       nil
+                                       nil
+                                       "-NoProfile"
+                                       "-NonInteractive"
+                                       "-Command" ps-cmd)))
+            (unless (and (integerp status) (= status 0))
+              (error "PowerShell clipboard failed: %s" status))))))
 
-     ;; Windows
-     ((and *win64* (fboundp 'w32-set-clipboard-data))
-      ;; Don't know why, but on Windows 7 this API does not work.
-      (w32-set-clipboard-data str-val))
-
-     ;; Cygwin
-     (*cygwin*
-      (my-write-string-to-file str-val "/dev/clipboard"))
-
-     ;; If Emacs is inside an ssh session, place the clipboard content
-     ;; into "~/.tmp-clipboard" and send it back into ssh client
-     ;; Make sure you already set up ssh correctly.
-     ;; Only enabled if ssh server is macOS
+     ;; SSH client on macOS
      ((and (setq ssh-client (getenv "SSH_CLIENT"))
            (not (string= ssh-client ""))
-           *is-a-mac*)
+           my-macos-p
+           (boundp 'my-ssh-client-user)
+           my-ssh-client-user)
       (let* ((file "~/.tmp-clipboard")
              (ip (car (split-string ssh-client "[ \t]+")))
              (cmd (format "scp %s %s@%s:~/" file my-ssh-client-user ip)))
-        (when my-ssh-client-user
-          (my-write-to-file str-val file)
-          (shell-command cmd)
-          ;; clean up
-          (delete-file file))))
+        (my-write-to-file str-val file)
+        (shell-command cmd)
+        (delete-file file)))
 
-     ;; xclip can handle
+     ;; let xclip.el handle clipboard
      (t
-      (xclip-set-selection 'clipboard str-val)))))
-;; }}
+      (xclip-set-selection 'CLIPBOARD str-val)))
+
+    str-val))
 
 (defun my-should-use-minimum-resource ()
   "Use minimum resource (no highlight or line number)."
   (and buffer-file-name
-       (string-match "\.\\(mock\\|min\\|bundle\\)\.js" buffer-file-name)))
+       (string-match "\\.\\(mock\\|min\\|bundle\\)\\.js\\'" buffer-file-name)))
 
 (defun my-async-shell-command (command)
   "Execute string COMMAND asynchronously."
@@ -440,7 +386,8 @@ For example, you can '(setq my-mplayer-extra-opts \"-fs -ao alsa -vo vdpau\")'."
 ;; {{ code is copied from https://liu233w.github.io/2016/09/29/org-python-windows.org/
 
 (defun my-org-babel-execute:python-hack (orig-func &rest args)
-  ;; @see https://github.com/Liu233w/.spacemacs.d/issues/6
+  "Make sure code is in utf-8 coding before running it.
+ORIG-FUNC and ARGS are used."
   (let ((coding-system-for-write 'utf-8))
     (apply orig-func args)))
 
@@ -449,20 +396,20 @@ For example, you can '(setq my-mplayer-extra-opts \"-fs -ao alsa -vo vdpau\")'."
 For example,
 - \"English\" and 'utf-16-le
 - \"Chinese-GBK\" and 'gbk"
-  (cond
-   ((eq system-type 'windows-nt)
+  (when (eq system-type 'windows-nt)
+    ;; `set-language-environment' might reset default-input-method
     (set-language-environment language-name)
+    ;; (when (eq coding-system 'gbk))
     (prefer-coding-system 'utf-8)
     (set-terminal-coding-system coding-system)
-
-    (modify-coding-system-alist 'process "*" coding-system)
-
-    (advice-add 'org-babel-execute:python :around #'my-org-babel-execute:python-hack))
-
-   (t
-    (set-language-environment "UTF-8")
-    (prefer-coding-system 'utf-8))))
+    (modify-coding-system-alist 'process "*" coding-system))
+  (advice-add 'org-babel-execute:python :around #'my-org-babel-execute:python-hack))
 ;; }}
+
+(defun my-current-file-relative-path ()
+  "Get relative path of current file."
+  (when buffer-file-name
+    (file-relative-name buffer-file-name)))
 
 (defun my-skip-white-space (start step)
   "Skip white spaces from START, return position of first non-space character.
@@ -491,18 +438,9 @@ If STEP is 1,  search in forward direction, or else in backward direction."
   (let* ((region (my-comint-current-input-region)))
     (string-trim (buffer-substring-no-properties (car region) (cdr region)))))
 
-(defun my-rescan-imenu-items (&optional index-function)
-  "Get imenu items using INDEX-FUNCTION."
-  (my-ensure 'imenu)
-  (let* ((imenu-auto-rescan t)
-         (imenu-create-index-function (or index-function imenu-create-index-function))
-         (imenu-auto-rescan-maxout (buffer-size))
-         (items (imenu--make-index-alist t)))
-    (delete (assoc "*Rescan*" items) items)))
-
 (defun my-create-range (&optional inclusive)
-  "Return range by font face.
-Copied from 3rd party package evil-textobj."
+  "Return range by font face.  Copied from 3rd party package evil-textobj.
+INCLUSIVE is used."
   (let* ((point-face (my-what-face))
          (pos (point))
          (backward-none-space-point pos) ; last none white space char
@@ -557,17 +495,18 @@ Copied from 3rd party package evil-textobj."
      ;; do nothing
      ((<= (length str) 1))
 
-     ;; If the first character of input in ivy is ":" or ";",
+     ;; If the first character of input is ":" or ";",
      ;; remaining input is converted into Chinese pinyin regex.
      ((or (and (string-match "[:\|;]" (substring str 0 1))
                (setq str (substring str 1 len)))
+          ;; If current buffer matches certain pattern
           (and (setq bn (buffer-name))
                (or (member bn '("*Org Agenda*"))
                    (string-match ".*EMMS Playlist\\|\\.org$" bn))))
       (my-ensure 'pinyinlib)
       (setq str (pinyinlib-build-regexp-string str)))
 
-     ;; If the first character of input in ivy is "/",
+     ;; If the first character of input is "/",
      ;; remaining input is converted to pattern to search camel case word
      ;; For example, input "/ic" match "isController" or "isCollapsed"
      ((string= (substring str 0 1) "/")
@@ -580,7 +519,8 @@ Copied from 3rd party package evil-textobj."
           (while (< i (length subs))
             (setq c (elt subs i))
             (setq rlt (concat rlt (cond
-                                   ((and (< c ?a) (> c ?z) (< c ?A) (> c ?Z))
+                                   ((not (or (and (>= c ?a) (<= c ?z))
+                                             (and (>= c ?A) (<= c ?Z))))
                                     (format "%c" c))
                                    (t
                                     (concat (if (= i 0) (format "[%c%c]" (+ c 32) c)
@@ -610,8 +550,8 @@ Copied from 3rd party package evil-textobj."
   (let* ((pos (point))
          closest)
     (dolist (c cands)
-      (let* ((item (cdr c))
-             (m (cdr item)))
+      (let* ((item c)
+             (m (cdr c)))
         (when (and m (<= (my-imenu-item-position m) pos))
           (cond
            ((not closest)
@@ -626,10 +566,40 @@ Copied from 3rd party package evil-textobj."
   (set-mark (or position (line-end-position)))
   (activate-mark))
 
+(defun my-imenu-flatten (alist &optional prefix)
+  "Flatten imenu ALIST into (key . marker) pairs.
+PREFIX is prepended to nested item names."
+  (cl-mapcan
+   (lambda (item)
+     (if (imenu--subalist-p item)
+         ;; 子菜单：递归处理
+         (my-imenu-flatten
+          (cdr item)
+          (concat prefix (if prefix ".") (car item)))
+       ;; 叶子节点：直接返回
+       (let* ((key (if prefix
+                       (concat prefix ": " (car item))
+                     (car item)))
+              (value (cdr item))
+              (marker (if (overlayp value)
+                          (overlay-start value)
+                        value)))
+         (list (cons key marker)))))
+   alist))
+
+(defun my-imenu-candidates ()
+  "Return imenu candidates as (key . marker) pairs."
+  (let* ((imenu-auto-rescan t)
+         (imenu-auto-rescan-maxout (if current-prefix-arg
+                                       (buffer-size)
+                                     imenu-auto-rescan-maxout))
+         (items (imenu--make-index-alist t))
+         (items (delete (assoc "*Rescan*" items) items)))
+    (my-imenu-flatten items)))
+
 (defun my-closest-imenu-item ()
   "Return the closest imenu item."
-  (my-ensure 'counsel)
-  (my-closest-imenu-item-internal (counsel--imenu-candidates)))
+  (my-closest-imenu-item-internal (my-imenu-candidates)))
 
 (defun my-setup-extra-keymap (extra-fn-list hint fn &rest args)
   "Map EXTRA-FN-LIST to new keymap and show HINT after calling FN with ARGS."
@@ -689,9 +659,9 @@ Copied from 3rd party package evil-textobj."
                                    (let ((file (buffer-file-name (window-buffer w))))
                                      (and file (string= (file-name-extension file) "pdf"))))
                                  (my-visible-window-list)))
-         (pdf-file (buffer-file-name (window-buffer pdf-window)))
+         pdf-file
          (original-window (get-buffer-window)))
-    (when (and pdf-window pdf-file)
+    (when (and pdf-window (setq pdf-file (buffer-file-name (window-buffer pdf-window))))
       ;; select pdf-window
       (select-window pdf-window)
       ;; do something
@@ -783,6 +753,33 @@ This function is written in pure Lisp and slow."
   "Goto line N."
   (goto-char (point-min))
   (forward-line (1- n)))
+
+(defun my-git-commit-id ()
+  "Select commit id from current branch."
+  (let* ((git-cmd "git --no-pager log --date=short --pretty=format:'%h|%ad|%s|%an'")
+         (collection (my-nonempty-lines (shell-command-to-string git-cmd)))
+         (item (let ((vertico-sort-function nil))
+                 (completing-read "git log:" collection))))
+    (when item
+      (car (split-string item "|" t)))))
+
+(defun my-evil-mode-p ()
+  "Test if `evil-mode' is activated."
+  (and (boundp 'evil-mode) evil-mode))
+
+(defun my-aya-expand ()
+  "Make auto yasnippet work in `evil-mode'."
+  (interactive)
+  (when (my-evil-mode-p)
+    (unless (eq evil-state 'insert) (evil-insert-state)))
+  (call-interactively 'aya-expand))
+
+(defun my-aya-expand-from-history ()
+  "Make auto yasnippet work in `evil-mode'."
+  (interactive)
+  (when (my-evil-mode-p)
+    (unless (eq evil-state 'insert) (evil-insert-state)))
+  (call-interactively 'aya-expand-from-history))
 
 (provide 'init-utils)
 ;;; init-utils.el ends here

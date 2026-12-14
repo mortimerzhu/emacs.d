@@ -70,6 +70,14 @@ network-security.data
 nov-places
 transient/
 elpy/
+tags
 package-quickstart.el
 .lsp-session*
 ellama-sessions/
+tree-sitter/
+python-venv/
+cmd-rewind-sessions/
+/bookmarks
+/recentf.eld
+/org-roam.db*
+/org-persist/

@@ -1,5 +1,7 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
+;;; Code:
+
 ;; Avoid potential lag:
 ;; https://emacs.stackexchange.com/questions/28736/emacs-pointcursor-movement-lag/28746
 ;; `next-line' triggers the `format-mode-line' which triggers `projectile-project-name'
@@ -22,19 +24,7 @@
        (file-writable-p (buffer-file-name))
        (not (memq major-mode my-auto-save-exclude-major-mode-list))))
 
-(defun my-auto-save-visited-mode-setup ()
-  "Auto save setup."
-  ;; turn off `auto-save-visited-mode' in certain scenarios
-  (when (my-auto-save-visited-predicate)
-    (setq-local auto-save-visited-mode nil)))
-
-(cond
- (*emacs29*
-  (setq auto-save-visited-predicate #'my-auto-save-visited-predicate))
- (t
-  (defvar auto-save-visited-predicate)
-  (add-hook 'auto-save-visited-mode-hook #'my-auto-save-visited-mode-setup)))
-
+(setq auto-save-visited-predicate #'my-auto-save-visited-predicate)
 (my-run-with-idle-timer 2 #'auto-save-visited-mode)
 ;; }}
 
@@ -82,29 +72,16 @@
               ;; @see https://github.com/redguardtoo/mastering-emacs-in-one-year-guide/issues/9#issuecomment-97848938
               visible-bell nil)
 
-;; @see http://www.emacswiki.org/emacs/SavePlace
-(save-place-mode 1)
+;; ;; @see http://www.emacswiki.org/emacs/SavePlace
+;; (save-place-mode 1) ; "session.el' has similar functionality
 
-;; {{ find-file-in-project (ffip)
 (with-eval-after-load 'find-file-in-project
   (defun my-search-git-reflog-code ()
     (let* ((default-directory (my-git-root-dir)))
       (shell-command-to-string (format "git --no-pager reflog --date=short -S\"%s\" -p"
-                                            (read-string "Regex: ")))))
+                                       (read-string "Regex: ")))))
   (push 'my-search-git-reflog-code ffip-diff-backends)
   (setq ffip-match-path-instead-of-filename t))
-
-(defun my-neotree-project-dir ()
-  "Open NeoTree using the git root."
-  (interactive)
-  (let* ((project-dir (ffip-get-project-root-directory))
-         (file-name (buffer-file-name)))
-    (if project-dir
-        (progn
-          (neotree-dir project-dir)
-          (neotree-find file-name))
-      (message "Could not find git project root."))))
-;; }}
 
 ;; {{ dictionary setup
 (defun my-lookup-dict-org ()
@@ -112,8 +89,7 @@
   (interactive)
   (let* ((word (my-use-selected-string-or-ask "Input word for dict.org:")))
     (when word
-      (dictionary-new-search (cons word
-                                   dictionary-default-dictionary)))))
+      (dictionary-new-search (cons word dictionary-default-dictionary)))))
 ;; }}
 
 (defun my-lookup-doc-in-man ()
@@ -121,36 +97,23 @@
   (interactive)
   (man (concat "-k " (my-use-selected-string-or-ask))))
 
-;; @see http://redguardtoo.github.io/posts/effective-code-navigation-for-web-development.html
-;; don't let the cursor go into minibuffer prompt
-(setq minibuffer-prompt-properties
-      (quote (read-only t point-entered minibuffer-avoid-prompt face minibuffer-prompt)))
+(context-menu-mode 1)
+(use-package emacs
+  :custom
+  ;; Enable context menu. `vertico-multiform-mode' adds a menu in the minibuffer
+  ;; to switch display modes.
+  ;; Support opening new minibuffers from inside existing minibuffers.
+  (enable-recursive-minibuffers t)
+  ;; Hide commands in M-x which do not work in the current mode.  Vertico
+  ;; commands are hidden in normal buffers. This setting is useful beyond
+  ;; Vertico.
+  (read-extended-command-predicate #'command-completion-default-include-p)
+  ;; Do not allow the cursor in the minibuffer prompt
+  (minibuffer-prompt-properties
+   '(read-only t cursor-intangible t face minibuffer-prompt)))
 
-(global-set-key (kbd "M-x") 'counsel-M-x)
 
-;; hide the compilation buffer automatically is not a good idea.
-;; if compiling command is a unit test command
-;; It's better let user decide when to hide something
-(defvar my-do-bury-compilation-buffer nil
-  "Hide compilation buffer if compile successfully.")
-
-(defun my-compilation-finish-hide-buffer-on-success (buffer str)
-  "Bury BUFFER whose name marches STR.
-This function can be re-used by other major modes after compilation."
-  (cond
-   ;;there were errors
-   ((string-match "exited abnormally" str)
-    (message "There IS compilation errors, press C-x ` to visit!"))
-
-   ;;no errors, make the compilation window go away in 0.5 seconds
-   (t
-    (when (and my-do-bury-compilation-buffer
-               (buffer-name buffer)
-               (string-match "*compilation*" (buffer-name buffer)))
-      ;; @see http://emacswiki.org/emacs/ModeCompile#toc2
-      (bury-buffer "*compilation*")
-      (winner-undo)
-      (message "NO compilation error.")))))
+(global-set-key (kbd "M-x") 'execute-extended-command)
 
 ;; {{ electric pair
 (defun my-normal-word-before-point-p (position n fn)
@@ -194,29 +157,8 @@ FN checks these characters belong to normal word characters."
     rlt))
 
 (with-eval-after-load 'elec-pair
-  ;; {{ @see https://debbugs.gnu.org/cgi/bugreport.cgi?bug=55340
-  ;; `new-line-indent` disables `electric-indent-mode'
-  (defun my-electric-pair-open-newline-between-pairs-psif-hack (orig-func &rest args)
-    (ignore orig-func args)
-    (when (and (if (functionp electric-pair-open-newline-between-pairs)
-                   (funcall electric-pair-open-newline-between-pairs)
-                 electric-pair-open-newline-between-pairs)
-               (eq last-command-event ?\n)
-               (< (1+ (point-min)) (point) (point-max))
-               (eq (save-excursion
-                     (skip-chars-backward "\t\s")
-                     (char-before (1- (point))))
-                   (matching-paren (char-after))))
-      (save-excursion (newline-and-indent 1))))
-  (advice-add 'electric-pair-open-newline-between-pairs-psif
-              :around
-              #'my-electric-pair-open-newline-between-pairs-psif-hack)
-  ;; }}
-  (setq electric-pair-inhibit-predicate 'my-electric-pair-inhibit))
+  (setq electric-pair-inhibit-predicate #'my-electric-pair-inhibit))
 ;; }}
-
-(defvar my-disable-lazyflymake nil
-  "Disable lazyflymake.")
 
 ;; {{
 (defvar my-save-run-timer nil "Internal timer.")
@@ -244,27 +186,32 @@ In each rule, 1st item is default directory, 2nd item is the shell command.")
       (dolist (rule my-save-run-rules)
         (let* ((default-directory (nth 0 rule))
                (cmd (nth 1 rule)))
-          (when (string-match (concat "^" (file-truename default-directory)) buffer-file-name)
+          (when (file-in-directory-p buffer-file-name default-directory)
             (my-async-shell-command cmd))))))
    (t
     ;; do nothing, can't run ctags too often
     )))
 ;; }}
 
-(add-hook 'text-mode-hook #'lazyflymake-start)
+;; complete&navigate code using fastctags
+(my-run-with-idle-timer 1 #'fastctags-auto-setup)
 
 ;;; {{ display long lines in truncated style (end line with $)
-(defun my-truncate-lines-setup ()
-  (toggle-truncate-lines 1))
-(add-hook 'grep-mode-hook 'my-truncate-lines-setup)
+(defun my-long-lines-setup ()
+  "Set up long lines."
+  (setq-local truncate-lines t)
+  (setq-local truncate-partial-width-windows t)
+  (setq-local long-line-threshold 200)
+  (setq-local large-hscroll-threshold 300))
+(add-hook 'grep-mode-hook 'my-long-lines-setup)
 ;; }}
 
 ;; turn on auto-fill-mode, don't use `text-mode-hook' because for some
 ;; mode (org-mode for example), this will make the exported document
 ;; ugly!
 ;; (add-hook 'markdown-mode-hook 'turn-on-auto-fill)
-(add-hook 'change-log-mode-hook 'turn-on-auto-fill)
-(add-hook 'cc-mode-hook 'turn-on-auto-fill)
+(add-hook 'change-log-mode-hook #'turn-on-auto-fill)
+(add-hook 'cc-mode-hook #'turn-on-auto-fill)
 
 ;; some project prefer tab, so be it
 ;; @see http://stackoverflow.com/questions/69934/set-4-space-indent-in-emacs-in-text-mode
@@ -303,48 +250,23 @@ In each rule, 1st item is default directory, 2nd item is the shell command.")
 ;; {{ recentf-mode
 (setq recentf-max-saved-items 2048
       recentf-exclude '("/tmp/"
+                        ;; "/home/[a-z]\+/\\.[a-df-z]" ; configuration file should not be excluded
                         ;; "/ssh:"
                         "/sudo:"
                         "recentf$"
                         "company-statistics-cache\\.el$"
-                        ;; ctags
-                        "/TAGS$"
-                        ;; global
-                        "/GTAGS$"
-                        "/GRAGS$"
-                        "/GPATH$"
-                        ;; binary
-                        "\\.mkv$"
-                        "\\.mp[34]$"
-                        "\\.avi$"
-                        "\\.wav$"
-                        "\\.docx?$"
-                        "\\.xlsx?$"
-                        ;; sub-titles
-                        "\\.sub$"
-                        "\\.srt$"
-                        "\\.ass$"
-                        ;; "/home/[a-z]\+/\\.[a-df-z]" ; configuration file should not be excluded
-                        ))
+                        "/\\(TAGS\\|GTAGS\\|GRAGS\\|GPATH\\)$"
+                        "\\.\\(mkv\\|mp[34]\\|avi\\|wav\\|docx?\\|xlsx?\\|sub\\|srt\\|ass\\)$"
+                        "1080p\\|720p\\|480p"))
 ;; }}
-
-;; {{ popup functions
-(defun my-which-function ()
-  "Return current function name."
-  ;; @see http://stackoverflow.com/questions/13426564/how-to-force-a-rescan-in-imenu-by-a-function
-  ;; clean the imenu cache
-  (my-rescan-imenu-items (if (my-use-tags-as-imenu-function-p)
-                      'counsel-etags-imenu-default-create-index-function
-                    imenu-create-index-function))
-  (which-function))
 
 (defun popup-which-function ()
   "Popup which function message."
   (interactive)
-  (let* ((msg (my-which-function)))
+  (let* ((msg (which-function)))
     (when msg
       (popup-tip msg)
-      (copy-yank-str msg))))
+      (my-copy-yank-str msg))))
 ;; }}
 
 ;; {{ music
@@ -353,14 +275,14 @@ In each rule, 1st item is default directory, 2nd item is the shell command.")
   (interactive)
   (let* ((msg (car (my-nonempty-lines (shell-command-to-string "mpc")))))
     (message msg)
-    (copy-yank-str msg)))
+    (my-copy-yank-str msg)))
 
 (defun mpc-next-prev-song (&optional previous)
   "Select PREVIOUS song if it's not nil; or else select next song."
   (interactive)
   (message (car (my-nonempty-lines (shell-command-to-string
-                                 (concat "mpc "
-                                         (if previous "prev" "next")))))))
+                                    (concat "mpc "
+                                            (if previous "prev" "next")))))))
 ;; }}
 
 ;; ANSI-escape coloring in compilation-mode
@@ -370,24 +292,18 @@ In each rule, 1st item is default directory, 2nd item is the shell command.")
     (when (eq major-mode 'compilation-mode)
       (my-ensure 'ansi-color)
       (ansi-color-apply-on-region compilation-filter-start (point-max))))
-  (add-hook 'compilation-filter-hook 'my-colorize-compilation-buffer))
+  (add-hook 'compilation-filter-hook #'my-colorize-compilation-buffer))
 ;; }}
 
 (defun my-minibuffer-setup-hook ()
   "Set up mini buffer."
   (local-set-key (kbd "M-y") 'paste-from-x-clipboard)
   (local-set-key (kbd "C-k") 'kill-line)
-  (subword-mode 1) ; enable sub-word movement in minibuffer
-  (setq gc-cons-threshold most-positive-fixnum))
-
-(defun my-minibuffer-exit-hook ()
-  "Hook when exiting mini buffer."
-  ;; evil-mode also use mini buffer
-  (setq gc-cons-threshold 67108864))
+  ;; enable sub-word movement in minibuffer
+  (subword-mode 1))
 
 ;; @see http://bling.github.io/blog/2016/01/18/why-are-you-changing-gc-cons-threshold/
 (add-hook 'minibuffer-setup-hook #'my-minibuffer-setup-hook)
-(add-hook 'minibuffer-exit-hook #'my-minibuffer-exit-hook)
 
 ;; {{ cliphist.el
 (defun my-select-cliphist-item (num item)
@@ -401,27 +317,25 @@ So it's at the top of clipboard manager."
 (defun my-extract-list-from-package-json ()
   "Extract package list from package.json."
   (interactive)
-  (let* ((str (my-use-selected-string-or-ask)))
-    (setq str (replace-regexp-in-string ":.*$\\|\"" "" str))
+  (let* ((str (replace-regexp-in-string ":.*$\\|\"" "" (my-use-selected-string-or-ask))))
     ;; join lines
-    (setq str (replace-regexp-in-string "[\r\n \t]+" " " str))
-    (copy-yank-str str)
+    (my-copy-yank-str (replace-regexp-in-string "[\r\n \t]+" " " str))
     (message "%s => clipboard & yank ring" str)))
 
-(defun my-insert-absolute-path()
+(defun my-copy-absolute-path()
   "Relative path to full path."
   (interactive)
   (let* ((str (my-use-selected-string-or-ask "Input relative path:"))
          (path (file-truename str)))
-    (copy-yank-str path)
+    (my-copy-yank-str path)
     (message "%s => clipboard & yank ring" path)))
 
-(defun my-insert-relative-path()
+(defun my-copy-relative-path()
   "Full path to relative path."
   (interactive)
   (let* ((str (my-use-selected-string-or-ask "Input absolute path:"))
          (path (file-relative-name str)))
-    (copy-yank-str path)
+    (my-copy-yank-str path)
     (message "%s => clipboard & yank ring" path)))
 
 ;; indention management
@@ -444,27 +358,17 @@ So it's at the top of clipboard manager."
         (setq n (length kill-ring)))
     (let* ((rlt (mapconcat 'identity (cl-subseq kill-ring 0 n) "|")))
       (setq rlt (replace-regexp-in-string "(" "\\\\(" rlt))
-      (copy-yank-str rlt)
+      (my-copy-yank-str rlt)
       (message (format "%s => kill-ring&clipboard" rlt)))))
 ;; }}
 
-
-;; {{ emmet (auto-complete html tags)
-;; @see https://github.com/rooney/zencoding for original tutorial
-;; @see https://github.com/smihica/emmet for new tutorial
-;; C-j or C-return to expand the line
-(add-hook 'sgml-mode-hook 'emmet-mode) ; `sgml-mode` is parent of `html-mode'
-(add-hook 'web-mode-hook 'emmet-mode)
-(add-hook 'css-mode-hook  'emmet-mode)
-(add-hook 'rjsx-mode-hook  'emmet-mode)
-;; }}
 
 (defun sgml-mode-hook-setup ()
   "Sgml/html mode setup."
   ;; let `web-mode' handle indentation by itself..
   ;; It does not derives from `sgml-mode'.
   (setq-local indent-region-function 'sgml-pretty-print))
-(add-hook 'sgml-mode-hook 'sgml-mode-hook-setup)
+(add-hook 'sgml-mode-hook #'sgml-mode-hook-setup)
 
 
 ;; {{ xterm
@@ -474,7 +378,7 @@ So it's at the top of clipboard manager."
   (unless window-system
     ;; Mouse in a terminal (Use shift to paste with middle button)
     (xterm-mouse-mode 1)))
-(add-hook 'after-make-frame-functions 'my-run-after-make-frame-hook)
+(add-hook 'after-make-frame-functions #'my-run-after-make-frame-hook)
 ;; }}
 
 ;; {{ check attachments
@@ -509,16 +413,15 @@ So it's at the top of clipboard manager."
     (unless
         (y-or-n-p "The message suggests that you may want to attach something, but no attachment is found.  Send anyway?")
       (error "It seems that an attachment is needed, but none was found.  Aborting sending!"))))
-(add-hook 'message-send-hook 'my-message-pre-send-check-attachment)
-
+(add-hook 'message-send-hook #'my-message-pre-send-check-attachment)
 ;; }}
 
-;; @see https://stackoverflow.com/questions/3417438/closing-all-other-buffers-in-emacs
 (defun my-kill-all-but-current-buffer ()
   "Kill all other buffers, but not current buffer."
   (interactive)
-  (mapc 'kill-buffer (cdr (buffer-list (current-buffer))))
-  "All other buffers have been killed!")
+  (dolist (buf (buffer-list))
+    (unless (eq buf (current-buffer))
+      (kill-buffer buf))))
 
 (defun my-minibuffer-inactive-mode-hook-setup ()
   "Set up mini buffer so auto complete works."
@@ -527,21 +430,21 @@ So it's at the top of clipboard manager."
   (set-syntax-table (let* ((table (make-syntax-table)))
                       (modify-syntax-entry ?/ "." table)
                       table)))
-(add-hook 'minibuffer-inactive-mode-hook 'my-minibuffer-inactive-mode-hook-setup)
+(add-hook 'minibuffer-inactive-mode-hook #'my-minibuffer-inactive-mode-hook-setup)
 
 ;; {{ vc-msg
-(defun vc-msg-hook-setup (vcs-type commit-info)
+(defun my-vc-msg-hook-setup (vcs-type commit-info)
   "Set up vc with VCS-TYPE and COMMIT-INFO."
   ;; copy commit id to clipboard
   (ignore vcs-type)
   (my-pclip (plist-get commit-info :id)))
-(add-hook 'vc-msg-hook 'vc-msg-hook-setup)
+(add-hook 'vc-msg-hook #'my-vc-msg-hook-setup)
 
-(defun vc-msg-show-code-setup ()
+(defun my-vc-msg-show-code-setup ()
   "Use `ffip-diff-mode' instead of `diff-mode'."
   (my-ensure 'find-file-in-project)
   (ffip-diff-mode))
-(add-hook 'vc-msg-show-code-hook 'vc-msg-show-code-setup)
+(add-hook 'vc-msg-show-code-hook #'my-vc-msg-show-code-setup)
 ;; }}
 
 ;; {{
@@ -581,7 +484,7 @@ So it's at the top of clipboard manager."
 
   ;; wgrep and rgrep, inspired by http://oremacs.com/2015/01/27/my-refactoring-workflow/
   (define-key grep-mode-map
-    (kbd "C-x C-q") 'wgrep-change-to-wgrep-mode))
+              (kbd "C-x C-q") 'wgrep-change-to-wgrep-mode))
 
 (defun my-wgrep-mark-deletion-hack (&optional arg)
   "After mark a line for deletion, move to next line.
@@ -592,12 +495,12 @@ ARG is ignored."
 
 ;; wgrep and rgrep, inspired by http://oremacs.com/2015/01/27/my-refactoring-workflow/
 (with-eval-after-load 'wgrep
-  '(define-key grep-mode-map
-     (kbd "C-c C-c") 'wgrep-finish-edit))
+  (define-key grep-mode-map (kbd "C-c C-c") #'wgrep-finish-edit))
 
 ;; {{ https://www.emacswiki.org/emacs/EmacsSession better than "desktop.el" or "savehist".
 ;; Any global variable matching `session-globals-regexp' is saved *automatically*.
 (setq session-save-file (expand-file-name (concat my-emacs-d ".session")))
+(setq session-save-file-coding-system 'utf-8)
 (setq session-globals-max-size 2048)
 ;; can store 8Mb string
 (setq session-globals-max-string (* 8 1024 1024))
@@ -607,43 +510,45 @@ ARG is ignored."
                                 file-name-history
                                 search-ring
                                 regexp-search-ring))
-(setq session-save-file-coding-system 'utf-8)
-(add-hook 'after-init-hook 'session-initialize)
+(setq session-initialize '(de-saveplace session places)) ; don't restore keys and menus
+(add-hook 'after-init-hook #'session-initialize)
 ;; }}
 
-;; {{
-(defun adoc-imenu-index ()
-  "Set up imenu for `adoc-mode'."
-  (let* ((patterns '((nil "^=\\([= ]*[^=\n\r]+\\)" 1))))
-    (save-excursion
-      (imenu--generic-function patterns))))
+;; {{ compile setup
+;; hide the compilation buffer automatically is not a good idea.
+;; if compiling command is a unit test command
+;; It's better let user decide when to hide something
+(defvar my-do-bury-compilation-buffer nil
+  "Hide compilation buffer if compile successfully.")
 
-(defun adoc-mode-hook-setup ()
-  "Set up `adoc-mode'."
-  ;; Don't wrap lines because there is table in `adoc-mode'.
-  (setq truncate-lines t)
-  (setq imenu-create-index-function 'adoc-imenu-index))
-(add-hook 'adoc-mode-hook 'adoc-mode-hook-setup)
-;; }}
+(defun my-compilation-finish-hide-buffer-on-success (buffer str)
+  "Bury BUFFER whose name marches STR.
+This function can be re-used by other major modes after compilation."
+  (cond
+   ;;there were errors
+   ((string-match "exited abnormally" str)
+    (message "There IS compilation errors, press C-x ` to visit!"))
+
+   ;;no errors, make the compilation window go away in 0.5 seconds
+   (t
+    (when (and my-do-bury-compilation-buffer
+               (buffer-name buffer)
+               (string= "*compilation*" (buffer-name buffer)))
+      ;; @see http://emacswiki.org/emacs/ModeCompile#toc2
+      (bury-buffer "*compilation*")
+      (winner-undo)
+      (message "NO compilation error.")))))
 
 (with-eval-after-load 'compile
-  (defun my-compile-hack (orig-func &rest args)
-    (cond
-     ((member major-mode '(octave-mode))
-      (octave-send-buffer))
-     (t
-      (apply orig-func args))))
-  (advice-add 'compile :around #'my-compile-hack)
-
-  (add-to-list 'compilation-error-regexp-alist-alist
-               (list 'mocha "at [^()]+ (\\([^:]+\\):\\([^:]+\\):\\([^:]+\\))" 1 2 3))
-  (add-to-list 'compilation-error-regexp-alist 'mocha))
+  ;; @see http://xugx2007.blogspot.com.au/2007/06/benjamin-rutts-emacs-c-development-tips.html
+  (setq compilation-finish-functions '(my-compilation-finish-hide-buffer-on-success)))
+;; }}
 
 (defun my-switch-to-builtin-shell ()
   "Switch to builtin shell.
 If the shell is already opened in some buffer, switch to that buffer."
   (interactive)
-  (let* ((buf-name (if *win64* "*shell*" "*ansi-term*"))
+  (let* ((buf-name (if my-win64-p "*shell*" "*ansi-term*"))
          (buf (get-buffer buf-name))
          (wins (window-list))
          current-frame-p)
@@ -659,7 +564,7 @@ If the shell is already opened in some buffer, switch to that buffer."
       (unless current-frame-p
         (switch-to-buffer buf)))
      ;; Windows
-     (*win64*
+     (my-win64-p
       (shell))
      ;; Linux
      (t
@@ -667,7 +572,9 @@ If the shell is already opened in some buffer, switch to that buffer."
 
 (transient-mark-mode t)
 
-(unless (or *cygwin* *win64*)
+(my-run-with-idle-timer 2 #'cmd-rewind-mode)
+
+(unless (or my-cygwin-p my-win64-p)
   ;; Takes ages to start Emacs.
   ;; Got error `Socket /tmp/fam-cb/fam- has wrong permissions` in Cygwin ONLY!
   ;; reproduced with Emacs 26.1 and Cygwin upgraded at 2019-02-26
@@ -677,13 +584,6 @@ If the shell is already opened in some buffer, switch to that buffer."
   ;; So no auto-revert-mode on Windows/Cygwin
   (setq auto-revert-verbose nil)
   (my-run-with-idle-timer 4 #'global-auto-revert-mode))
-
-;;----------------------------------------------------------------------------
-;; Don't disable narrowing commands
-;;----------------------------------------------------------------------------
-(put 'narrow-to-region 'disabled nil)
-(put 'narrow-to-page 'disabled nil)
-(put 'narrow-to-defun 'disabled nil)
 
 ;; my screen is tiny, so I use minimum eshell prompt
 (with-eval-after-load 'eshell
@@ -701,19 +601,6 @@ If the shell is already opened in some buffer, switch to that buffer."
   "Length of a selected region."
   (interactive)
   (message (format "%d" (- (region-end) (region-beginning)))))
-
-;; show ascii table
-(defun my-ascii-table ()
-  "Print the ascii table."
-  (interactive)
-  (switch-to-buffer "*ASCII*")
-  (erase-buffer)
-  (insert (format "ASCII characters up to number %d.\n" 254))
-  (let* ((i 0))
-    (while (< i 254)
-      (setq i (+ i 1))
-      (insert (format "%4d %c\n" i i))))
-  (goto-char (point-min)))
 
 ;; {{ unique lines
 ;; https://gist.github.com/ramn/796527
@@ -733,9 +620,7 @@ Then insert it as a local file link in `org-mode'."
 
 (defun my-dired-copy-filename-as-kill-hack (&optional arg)
   "Copy file name/path from Dired buffer into clipboard.
-If ARG is not nil, copy full path.
-Press \"w\" to copy file name.
-Press \"C-u 0 w\" to copy full path."
+If ARG is not nil, copy full path."
   (ignore arg)
   (let ((str (current-kill 0)))
     (my-pclip str)
@@ -784,7 +669,7 @@ version control automatically."
   (let* ((proxy "http://127.0.0.1:8000"))
     (cond
      ((string= (getenv "http_proxy") proxy)
-      (setenv "http_proxy" "")
+      (setenv "http_proxy" nil)
       (message "env http_proxy is empty now"))
      (t
       (setenv "http_proxy" proxy)
@@ -802,7 +687,7 @@ version control automatically."
 ;; midnight mode purges buffers which haven't been displayed in 3 days
 (my-run-with-idle-timer 4 #'midnight-mode)
 
-(defun cleanup-buffer-safe ()
+(defun my-cleanup-buffer-safe ()
   "Perform a bunch of safe operations on the whitespace content of a buffer.
 Does not indent buffer, because it is used for a `before-save-hook', and that
 might be bad."
@@ -815,50 +700,78 @@ might be bad."
 (with-eval-after-load 'epg
   (defun my-epg--start-hack (orig-func &rest args)
     "Make `epg--start' not able to find gpg-agent."
-    (let* ((agent (getenv "GPG_AGENT_INFO")))
-      (setenv "GPG_AGENT_INFO" nil)
-      (apply orig-func args)
-      (setenv "GPG_AGENT_INFO" agent)))
+    (let ((agent (getenv "GPG_AGENT_INFO")))
+      (unwind-protect
+          (progn
+            (setenv "GPG_AGENT_INFO" nil)
+            (apply orig-func args))
+        (setenv "GPG_AGENT_INFO" agent))))
   (advice-add 'epg--start :around #'my-epg--start-hack)
 
   (unless (string-match "^gpg (GnuPG) 1.4"
-                          (shell-command-to-string (format "%s --version" epg-gpg-program)))
+                        (shell-command-to-string (format "%s --version" epg-gpg-program)))
 
     ;; "apt-get install pinentry-tty" if using emacs-nox
     ;; Create `~/.gnupg/gpg-agent.conf' which has one line
     ;; "pinentry-program /usr/bin/pinentry-curses"
+    ;; OR "pinentry-program /usr/bin/pinentry-tty"
+    ;; OR "pinentry-program /usr/bin/pinentry-w32"
     (setq epa-pinentry-mode 'loopback)))
 ;; }}
 
-(with-eval-after-load 'pomodoro
-  (setq pomodoro-play-sounds nil) ; *.wav is not installed
-  (setq pomodoro-break-time 2)
-  (setq pomodoro-long-break-time 5)
-  (setq pomodoro-work-time 15)
-  ;; Instead of calling `pomodoro-add-to-mode-line`
-  (push '(pomodoro-mode-line-string pomodoro-mode-line-string) mode-line-format))
-
-;; {{ epub setup
-(defun nov-mode-hook-setup ()
-  "Set up of `nov-mode'."
-  (local-set-key (kbd "d")
-		 (lambda ()
-		   (interactive)
-		   ;; go to end of word to workaround `nov-mode' bug
-		   (forward-word)
-		   (forward-char -1)
-		   (my-dict-complete-definition)))
-  (local-set-key (kbd ";") 'my-hydra-ebook/body)
-  (local-set-key (kbd "w") 'mybigword-big-words-in-current-window))
-(add-hook 'nov-mode-hook 'nov-mode-hook-setup)
+;; {{ use tmr for pomodoro
+(with-eval-after-load 'tmr
+  (when my-wsl-p
+    (remove-hook 'tmr-timer-finished-functions #'tmr-notification-notify))
+  ;; Show timer in the mode line
+  (tmr-mode-line-mode 1))
 ;; }}
 
-;; {{ octave
-(defun octave-mode-hook-setup ()
-  "Set up of `octave-mode'."
-  (setq-local comment-start "%")
-  (setq-local comment-add 0))
-(add-hook 'octave-mode-hook 'octave-mode-hook-setup)
+;; {{ epub setup
+(defun my-nov-mode-hook-setup ()
+  "Set up of `nov-mode'."
+  (local-set-key (kbd "d")
+                 (lambda ()
+                   (interactive)
+                   ;; go to end of word to workaround `nov-mode' bug
+                   (forward-word)
+                   (forward-char -1)
+                   (my-dict-complete-definition)))
+  (local-set-key (kbd ";") #'my-hydra-ebook/body)
+  (local-set-key (kbd "w") #'mybigword-big-words-in-current-window))
+(add-hook 'nov-mode-hook #'my-nov-mode-hook-setup)
+
+(with-eval-after-load 'nov
+  (defun my-nov-content-unique-identifier (orig-fun content)
+    "Work around broken EPUB unique-identifier metadata."
+    (condition-case err
+        ;; First, let nov.el handle normal EPUBs normally.
+        (funcall orig-fun content)
+
+      ;; Only handle the specific broken unique-identifier error.
+      (error
+       (cond
+        ((string-match-p
+          "\\`Unique identifier not found by its name:"
+          (error-message-string err))
+         (let* ((node (car
+                       (esxml-query-all
+                        "package>metadata>identifier"
+                        content)))
+                (id (and node
+                         (car (dom-children node)))))
+
+           (cond
+            (id
+             (message "nov: broken unique-identifier, using fallback: %s" id)
+             (intern id))
+            (t
+             (setq id (concat "nov-fallback-" (md5 (or (buffer-file-name) "unknown"))))
+             (message "use %s as fallback id for `nov-mode'." id)
+             (intern id)))))
+        (t
+         (error-message-string err))))))
+  (advice-add 'nov-content-unique-identifier :around #'my-nov-content-unique-identifier))
 ;; }}
 
 ;; {{ wgrep setup
@@ -869,9 +782,9 @@ might be bad."
 ;; }}
 
 (defun my-browse-file (file)
-  "Browse FILE as url using `browse-url'."
+  "Browse FILE using the configured browser."
   (when (and file (file-exists-p file))
-    (browse-url-generic (concat "file://" file))))
+    (browse-url-of-file file)))
 
 (defun my-browse-current-file ()
   "Browse current file."
@@ -910,7 +823,7 @@ might be bad."
 
 ;; {{ Answer Yes/No automatically when asked by `y-or-n-p'
 (defvar my-default-yes-no-answers nil
-    "Usage: (setq my-default-yes-no-answers '((t . \"question1\") (t . \"question2\")))).")
+  "Usage: (setq my-default-yes-no-answers '((t . \"question1\") (t . \"question2\")))).")
 (defun my-y-or-n-p-hack (orig-func &rest args)
   "Answer yes or no automatically for some questions with ORIG-FUNC and ARGS."
   (let* ((prompt (car args))
@@ -968,13 +881,13 @@ might be bad."
 ;; }}
 
 ;; ;; {{ use pdf-tools to view pdf
-;; (when (and (display-graphic-p) *linux*)
+;; (when (and (display-graphic-p) my-linux-p)
 ;;   (pdf-loader-install))
 ;; ;; }}
 
 
 ;; {{ markdown
-(defun markdown-mode-hook-setup ()
+(defun my-markdown-mode-hook-setup ()
   "Set up markdown."
   ;; makes markdown tables saner via `orgtbl-mode'
   ;; Stolen from http://stackoverflow.com/a/26297700
@@ -985,11 +898,11 @@ might be bad."
     (save-excursion
       (goto-char (point-min))
       (while (search-forward "-+-" nil t) (replace-match "-|-"))))
-  (add-hook 'after-save-hook 'cleanup-org-tables nil 'make-it-local)
+  (add-hook 'after-save-hook #'cleanup-org-tables nil 'make-it-local)
   (orgtbl-mode 1) ; enable key bindings
   ;; don't wrap lines because there is table in `markdown-mode'
   (setq truncate-lines t))
-(add-hook 'markdown-mode-hook 'markdown-mode-hook-setup)
+(add-hook 'markdown-mode-hook #'my-markdown-mode-hook-setup)
 ;; }}
 
 ;; {{ pdf
@@ -997,14 +910,13 @@ might be bad."
   "Open pdf and go to page from history."
   (interactive)
   (let* ((link (completing-read "Open pdf:::page: " my-pdf-view-from-history)))
-    (when link
+    (unless (string-empty-p link)
       (let* ((items (split-string link ":::"))
              (pdf-page (string-to-number (nth 1 items))))
         (my-ensure 'org)
         (my-focus-on-pdf-window-then-back
          (lambda (pdf-file)
-           (when (string= (file-name-base pdf-file) (file-name-base pdf-file))
-             (my-pdf-view-goto-page pdf-page))))))))
+           (my-pdf-view-goto-page pdf-page)))))))
 
 (defun my-open-pdf-scroll-or-next-page (&optional n)
   "Open pdf, scroll or go to next N page."
@@ -1068,12 +980,12 @@ Org node property PDF_PAGE_OFFSET is used to calculate physical page number."
 (setq wc-idle-wait most-positive-fixnum)
 ;; minor mode sets up hotkey&modeline&timer
 ;; I don't use any of them
-(unless (featurep 'init-modeline) (add-hook 'text-mode-hook 'wc-mode))
+(unless (featurep 'init-modeline) (add-hook 'text-mode-hook #'wc-mode))
 
 (defvar my-lazy-before-save-timer nil "Timer for `before-save-hook'.")
 (defvar  my-lazy-before-save-update-interval 16
   "The interval (seconds) routines happen in `before-save-hook'.")
-(defun lazy-before-save-hook-setup ()
+(defun my-lazy-before-save-hook-setup ()
   "Do something when saving current buffer.
 It's also controlled by `my-lazy-before-save-timer'."
   (when (or (not my-lazy-before-save-timer)
@@ -1086,11 +998,11 @@ It's also controlled by `my-lazy-before-save-timer'."
       (setq wc-buffer-stats (wc-mode-update))
       (when (featurep 'init-modeline)
         (setq my-extra-mode-line-info wc-buffer-stats)))))
-(add-hook 'before-save-hook 'lazy-before-save-hook-setup)
+(add-hook 'before-save-hook #'my-lazy-before-save-hook-setup)
 ;; }}
 
 (defvar my-gdb-history-file "~/.gdb_history")
-(defun gud-gdb-mode-hook-setup ()
+(defun my-gud-gdb-mode-hook-setup ()
   "GDB setup."
 
   ;; Content of my "~/.gdbinit":
@@ -1101,7 +1013,7 @@ It's also controlled by `my-lazy-before-save-timer'."
              (file-exists-p my-gdb-history-file))
     (setq comint-input-ring-file-name my-gdb-history-file)
     (comint-read-input-ring t)))
-(add-hook 'gud-gdb-mode-hook 'gud-gdb-mode-hook-setup)
+(add-hook 'gud-gdb-mode-hook #'my-gud-gdb-mode-hook-setup)
 
 ;; {{ helpful (https://github.com/Wilfred/helpful)
 ;; Note that the built-in `describe-function' includes both functions
@@ -1127,10 +1039,6 @@ It's also controlled by `my-lazy-before-save-timer'."
 ;; don't find this very useful, but it's frequently useful to only
 ;; look at interactive functions.
 (global-set-key (kbd "C-h C") #'helpful-command)
-
-(with-eval-after-load 'counsel
-  (setq counsel-describe-function-function #'helpful-callable)
-  (setq counsel-describe-variable-function #'helpful-variable))
 ;; }}
 
 (with-eval-after-load 'yaml-mode
@@ -1142,21 +1050,19 @@ It's also controlled by `my-lazy-before-save-timer'."
 (with-eval-after-load 'calendar
   ;; show holiday marker in calendar
   (setq calendar-mark-holidays-flag t)
-  ; show current month's holiday in different window
+                                        ; show current month's holiday in different window
   (setq calendar-view-holidays-initially-flag t))
 
 (defvar holiday-nsw-holidays
-  (mapcar 'purecopy
-  '((holiday-fixed  1 26 "NSW: New Year's Day")
-    (holiday-fixed  1 26 "NSW: Australia Day")
-    (holiday-fixed  4 25 "NSW: ANZAC Day")
-    ;; second Monday on June, don't know why the month
-    ;; is zero based in `holiday-float'
-    (holiday-float  5 1 7 "NSW: Queen's Birthday")
-    (holiday-float 9 1 0 "NSW: Labour Day")
-    (holiday-fixed 12 25 "NSW: Christmas Day")
-    (holiday-fixed 12 26 "NSW: Boxing Day")))
-    "NSW public holidays.")
+  (mapcar #'purecopy
+          '((holiday-fixed 1 1 "NSW: New Year's Day")
+            (holiday-fixed 1 26 "NSW: Australia Day")
+            (holiday-fixed 4 25 "NSW: ANZAC Day")
+            (holiday-float 5 1 2 "NSW: King's Birthday")
+            (holiday-float 9 1 1 "NSW: Labour Day")
+            (holiday-fixed 12 25 "NSW: Christmas Day")
+            (holiday-fixed 12 26 "NSW: Boxing Day")))
+  "NSW public holidays.")
 
 (defun my-china-calendar (&optional arg)
   "Open Chinese Lunar calendar with ARG."
@@ -1185,19 +1091,19 @@ Emacs 27 is required."
          (start-time (and (string-match regexp str)
                           (match-string 1 str)))
          (videos (find-lisp-find-files-internal
-                 "."
-                 (lambda (file dir)
-                   (and (not (file-directory-p (expand-file-name file dir)))
-                        (member (file-name-extension file)
-                                my-media-file-extensions)))
-                 (lambda (dir parent)
-                   (ignore parent)
-                   (not (member dir '("." ".." ".git" "sub" "Sub"))))))
+                  "."
+                  (lambda (file dir)
+                    (and (not (file-directory-p (expand-file-name file dir)))
+                         (member (file-name-extension file)
+                                 my-media-file-extensions)))
+                  (lambda (dir parent)
+                    (ignore parent)
+                    (not (member dir '("." ".." ".git" "sub" "Sub"))))))
          (srt-base-name (file-name-base buffer-file-name)))
 
     (when srt-base-name
       (setq videos (sort videos `(lambda (a b) (< (string-distance a ,srt-base-name)
-                                   (string-distance b ,srt-base-name))))))
+                                                  (string-distance b ,srt-base-name))))))
     (when (and (> (length videos) 0) start-time)
       ;; plays the matched video
       (mybigword-run-mplayer start-time (car videos)))))
@@ -1250,17 +1156,17 @@ MATCH is optional tag match."
       (setq separators ","))
     (setq str (string-trim str separators separators))
     (message "%s has %d words separated by \"%s\"."
-             (if (region-active-p) "Buffer" "Region")
+             (if (region-active-p) "Region" "Buffer")
              (length (split-string str separators))
              separators)))
 
-(defun my-mplayer-setup-extra-opts ()
-  "Set up `my-mplayer-extra-opts'."
+(defun my-media-player-opts-setup ()
+  "Set up `my-media-player-extra-opts'."
   (interactive)
   (let* ((opts '(("Clockwise 90 degree rotation" . "-vf rotate=1")
                  ("Anticlockwise 90 degree rotation" . "-vf rotate=2")))
-         (selected (completing-read "Mplayer setup: " opts)))
-    (when selected
+         (selected (completing-read "Media Player setup: " opts)))
+    (unless (string-empty-p selected)
       (setq selected (cdr (assoc selected opts)))
       (kill-new selected)
       (message "\"%s\" => kill-ring" selected))))
@@ -1279,7 +1185,7 @@ MATCH is optional tag match."
 
 (defun my-generic-prog-mode-hook-setup ()
   "Generic programming mode set up."
-  (when (buffer-too-big-p)
+  (when (my-buffer-too-big-p)
     (when (my-should-use-minimum-resource)
       (font-lock-mode -1)))
 
@@ -1287,28 +1193,21 @@ MATCH is optional tag match."
 
   (my-company-ispell-setup)
 
+  (hs-minor-mode 1) ; hide&show  code block
+
   (unless (my-buffer-file-temp-p)
     ;;  trim spaces from end of changed line
     (ws-butler-mode 1)
 
     (unless (featurep 'esup-child)
-      (cond
-       ((not my-disable-lazyflymake)
-        (my-ensure 'lazyflymake)
-        (lazyflymake-start))
-       (t
-        (flymake-mode 1)))
-
+      ;; users can activate flymake or flycheck here
+      ;; (flymake-mode 1)
       (unless my-disable-wucuo
         (my-ensure 'wucuo)
         (setq-local ispell-extra-args (my-detect-ispell-args t))
         (wucuo-start)))
 
-    ;; @see http://xugx2007.blogspot.com.au/2007/06/benjamin-rutts-emacs-c-development-tips.html
-    (setq compilation-finish-functions
-          '(my-compilation-finish-hide-buffer-on-success))
-
-    ;; fic-mode has performance issue on 5000 line C++, use swiper instead
+    ;; fic-mode has performance issue on 5000 line C++, use `consult-line' instead
 
     ;; don't spell check double words
     (setq-local wucuo-flyspell-check-doublon nil)
@@ -1316,37 +1215,326 @@ MATCH is optional tag match."
     (unless (derived-mode-p 'js2-mode)
       (subword-mode 1))
 
-    ;; now css-mode derives from prog-mode
-    ;; see the code of `counsel-css-imenu-setup'
-    (when (counsel-css-imenu-setup)
-      ;; css color
-      (rainbow-mode 1)
-      (imenu-extra-auto-setup
-       ;; post-css mixin
-       '(("Function" "^ *@define-mixin +\\([^ ]+\\)" 1)))
-      (setq beginning-of-defun-function
-            (lambda (arg)
-              (ignore arg)
-              (let* ((closest (my-closest-imenu-item)))
-                (when closest
-                  (goto-char (cdr closest)))))))
-
-    (my-run-with-idle-timer 2 (lambda () (electric-pair-mode 1)))
-
     ;; eldoc, show API doc in minibuffer echo area
     ;; (turn-on-eldoc-mode)
     ;; show trailing spaces in a programming mod
     (setq show-trailing-whitespace t)))
-(add-hook 'prog-mode-hook 'my-generic-prog-mode-hook-setup)
+(add-hook 'prog-mode-hook #'my-generic-prog-mode-hook-setup)
 
-(with-eval-after-load 'ellama
-  ;; (setq ellama-language "Chinese") ; for translation
-  (require 'llm-ollama)
-  (setq ellama-provider
-        (make-llm-ollama
-         :chat-model "deepseek-r1:8b" :embedding-model "deepseek-r1:8b"))
-  (setq ellama-instant-display-action-function #'display-buffer-at-bottom))
-(add-hook 'org-ctrl-c-ctrl-c-hook #'ellama-chat-send-last-message)
+;; {{ lua
+(defun my-lua-mode-setup ()
+  "Set up lua script."
+  ;; extract event handler
+  (push '("Handler" "^[ \t]*\\([a-zA-Z_.0-9]+\\):Connect(function" 1) imenu-generic-expression))
+(add-hook 'lua-mode-hook #'my-lua-mode-setup)
+
+(with-eval-after-load 'apheleia
+  ;; 1. Define the formatter command
+  (setf (alist-get 'stylua apheleia-formatters)
+        '("stylua"
+          "--search-parent-directories"
+          "--stdin-filepath" filepath
+          "-"))
+  ;; 2. Map major modes to that formatter
+  (setf (alist-get 'lua-mode apheleia-mode-alist) 'stylua)
+  (setf (alist-get 'luau-mode apheleia-mode-alist) 'stylua))
+;; }}
+
+;; {{ recent files
+(defvar my-git-recent-files-extra-options ""
+  "Extra options for git recent files.
+For example, could be \"---author=MyName\"")
+
+(defmacro my-git-extract-file (n items rlt)
+  "Extract Nth item from ITEMS as a file candidate.
+The candidate could be placed in RLT."
+  `(let* ((file (string-trim (nth ,n ,items))))
+     (when (file-exists-p file)
+       (push (cons file (file-truename file)) ,rlt))))
+
+(defun my-git-recent-files ()
+  "Get files in my recent git commits."
+  (let* ((default-directory (my-git-root-dir))
+         ;; two weeks is a sprint, minus weekend and days for sprint review and test
+         (cmd (format "git --no-pager log %s --name-status --since=\"10 days ago\" --pretty=format:"
+                      my-git-recent-files-extra-options))
+         (lines (my-lines-from-command-output cmd))
+         items
+         rlt)
+    (when lines
+      (dolist (l lines)
+        (setq items (split-string l "[ \t]+" l))
+        (cond
+         ((= (length items) 2)
+          (my-git-extract-file 1 items rlt))
+         ((= (length items) 3)
+          (my-git-extract-file 1 items rlt)
+          (my-git-extract-file 2 items rlt)))))
+    rlt))
+
+(defun my-recentf (&optional n)
+  "Find a file on `recentf-list'.
+If N is 1, only list files in current project.
+If N is 2, list files in my recent 20 commits."
+  (interactive "P")
+  (my-ensure 'recentf)
+  (my-ensure 'project)
+  (recentf-mode 1)
+  (let* ((files recentf-list)
+         hint)
+    (cond
+     ((eq n 1)
+      (let* ((root (ffip-project-root))
+             (root-dir (if root (file-truename root))))
+        (setq hint (format "Recent files in %s: " root-dir))
+        (setq files
+              (delete-dups
+               (cl-remove-if-not
+                (lambda (f)
+                  (file-in-directory-p f root-dir))
+                files)))))
+     ((eq n 2)
+      (setq hint (format "Files in recent 10 days Git commits: "))
+      (setq files (my-git-recent-files)))
+
+     (t
+      (setq hint "Recent files: ")))
+
+    (unless (string-empty-p (setq f (let ((completion-ignore-case t))
+                                      (completing-read hint files nil t))))
+      ;; return file buffer if possible
+      (find-file f))))
+;; }}
+
+(defun my-insert-bash-history ()
+  "Yank the bash history."
+  (interactive)
+  (let* ((collection (nreverse (my-read-lines (file-truename "~/.bash_history"))))
+         (val (completing-read "Bash history: " collection)))
+    (unless (string-empty-p val)
+      (kill-new val)
+      (message "%s => kill-ring" val)
+      (insert val))))
+
+(defun my-browse-kill-ring ()
+  "If N > 1, assume just yank the Nth item in `kill-ring'."
+  (interactive)
+  (my-select-from-kill-ring (lambda (s)
+                              (let* ((plain-str (my-insert-str s))
+                                     (trimmed (string-trim plain-str)))
+                                (setq kill-ring (cl-delete-if
+                                                 `(lambda (e) (string= ,trimmed (string-trim e)))
+                                                 kill-ring))
+                                (kill-new plain-str)))))
+
+(defun my-load-theme ()
+  "Load color theme."
+  (interactive)
+  (let* ((selected (completing-read "Load custom theme: "
+                                    (mapcar #'symbol-name (custom-available-themes)))))
+    (unless (string-empty-p selected)
+      (condition-case nil
+          (progn
+            (mapc #'disable-theme custom-enabled-themes)
+            (load-theme (intern selected) t)
+            (when (fboundp 'powerline-reset)
+              (powerline-reset)))
+        (error "Problem loading theme %s" selected)))))
+
+(global-set-key (kbd "C-x C-b") 'ibuffer)
+(global-set-key (kbd "C-x b") 'ibuffer)
+
+(defun my-single-window-and-toggle-follow-mode ()
+  "Toggle `follow-mode' with side-by-side windows.
+If it's off, split window right and enable it.
+If it's on, disable it and restore single window."
+  (interactive)
+  (cond
+   ((bound-and-true-p follow-mode)
+    (follow-mode -1)
+    (delete-other-windows)
+    (message "Follow mode disabled"))
+   (t
+    (delete-other-windows)
+    (split-window-right)
+    (follow-mode 1)
+    (message "Follow mode enabled"))))
+
+(use-package apheleia
+  :ensure t
+  :config
+  (push '(sh-mode . shfmt) apheleia-mode-alist))
+
+(use-package ast-grep :ensure t)
+
+;; {{ search by pinyin initials
+(defun my-pinyin-initials-regexp (s)
+  "Match string S as pinyin initials."
+  (my-ensure 'pinyinlib)
+  (when (and (stringp s)
+             (string-match-p "^[a-zA-Z ]+$" s))
+    (replace-regexp-in-string " " ".*" (pinyinlib-build-regexp-string (downcase s) t))))
+
+;;; Uncomment below code if you need search by pinyin initials
+;; (unless (memq #'my-pinyin-initials-regexp orderless-matching-styles)
+;;   (push #'my-pinyin-initials-regexp orderless-matching-styles))
+
+;; }}
+
+(electric-pair-mode 1)
+
+;; {{ simple-httpd setup
+;; per project setup may be better
+;; (setq httpd-root "/var/www")
+(setq httpd-port 4444)
+(defun httpd-restart-now ()
+  "Restart http server."
+  (interactive)
+  (httpd-stop)
+  (httpd-start)
+  (message "http://localhost:%d/ at %s restarted"
+           httpd-port httpd-root))
+
+(defun httpd-restart-at-default-directory ()
+  "Restart http server at default directory."
+  (interactive)
+  (setq httpd-root default-directory)
+  (httpd-restart-now))
+;; }}
+
+;; {{ web
+(defun my-web-mode-hook-setup ()
+  "Set up `web-mode'."
+  (unless (my-buffer-file-temp-p)
+    (setq-local wucuo-flyspell-check-doublon nil)
+    ;; `web-mode-yasnippet-exit-hook' indents text generated by yasnippet
+    ;; I prefer controlling indention manually
+    (remove-hook 'yas-after-exit-snippet-hook #'web-mode-yasnippet-exit-hook t)))
+(add-hook 'web-mode-hook #'my-web-mode-hook-setup)
+
+(with-eval-after-load 'web-mode
+  (setq web-mode-enable-auto-closing t) ; enable auto close tag in text-mode
+  (setq web-mode-enable-auto-pairing t)
+  (setq web-mode-auto-close-style 2)
+  (setq web-mode-enable-css-colorization t))
+;; }}
+
+
+;; {{ Smart capitalization, case conversion, and punctuation correction.
+(defun my-convert-punctuation (rg rp)
+  "Look for regexp RG around point, and replace with RP.
+Only applies to `text-mode'."
+  (let ((f "\\(%s\\)\\(%s\\)")
+        (space "[[:blank:]\n\r]*"))
+    (when (and (derived-mode-p 'text-mode)
+               (or (looking-at (format f space rg))
+                   (looking-back (format f rg space)
+                                 (max (point-min) (- (point) 100)))))
+      (replace-match rp nil nil nil 1))))
+
+(defun my-call-subword-cmd (fn)
+  "Run function FN."
+  (my-ensure 'subword)
+  (call-interactively fn))
+
+(defun my-capitalize ()
+  "Capitalize region or word.
+Also converts commas to full stops, and removes
+an extra space at beginning of line."
+  (interactive)
+  (my-convert-punctuation "," ".")
+  (if (use-region-p)
+      (call-interactively #'capitalize-region)
+    (when (looking-at "^ ")
+      (delete-char 1))
+    (my-call-subword-cmd #'subword-capitalize)))
+
+(defun my-downcase ()
+  "Downcase region or word.
+Also converts full stops to commas."
+  (interactive)
+  (my-convert-punctuation "\\." ",")
+  (if (use-region-p)
+      (call-interactively #'downcase-region)
+    (my-call-subword-cmd #'subword-downcase)))
+
+(defun my-upcase ()
+  "Upcase region or word."
+  (interactive)
+  (if (use-region-p)
+      (call-interactively #'upcase-region)
+    (my-call-subword-cmd #'subword-upcase)))
+
+(global-set-key (kbd "M-c") #'my-capitalize)
+(global-set-key (kbd "M-l") #'my-downcase)
+(global-set-key (kbd "M-u") #'my-upcase)
+;; }}
+
+;; {{ treesit setup
+(my-ensure 'treesit)
+
+;; ;; The grammar repositories and git tags support emacs 30.1
+;; (setopt treesit-language-source-alist
+;;         '((c "https://github.com/tree-sitter/tree-sitter-c" "v0.23.6")
+;;           (cpp "https://github.com/tree-sitter/tree-sitter-cpp" "v0.23.4")
+;;           (python "https://github.com/tree-sitter/tree-sitter-python" "v0.23.6")
+;;           (rust "https://github.com/tree-sitter/tree-sitter-rust" "v0.23.3")
+;;           (typescript "https://github.com/tree-sitter/tree-sitter-typescript" "v0.23.2" "typescript/src")
+;;           (tsx "https://github.com/tree-sitter/tree-sitter-typescript" "v0.23.2" "tsx/src")))
+
+;; M-x treesit-install-language-grammar RET language RET
+
+;; Major mode mappings
+(defvar my-treesit-mode-alist
+  '((python-mode python-ts-mode python)
+    (rust-mode rust-ts-mode rust)
+    (c-mode c-ts-mode c)
+    (c++-mode c++-ts-mode cpp)
+    (typescript-mode typescript-ts-mode typescript)
+    (sh-mode bash-ts-mode bash))
+  "Major mode, Tree-sitter mode and grammar mappings.")
+
+;; Apply mappings when grammar is available
+(dolist (item my-treesit-mode-alist)
+  (let ((old  (nth 0 item))
+        (new  (nth 1 item))
+        (lang (nth 2 item)))
+    (when (and (treesit-ready-p lang t)
+               (fboundp new))
+      (add-to-list 'major-mode-remap-alist
+                   (cons old new)))))
+
+(when (and (treesit-ready-p 'tsx t) (fboundp 'tsx-ts-mode))
+  ;; M-x treesit-install-language-grammar RET tsx RET
+  (my-add-auto-mode 'tsx-ts-mode "\\.[jt]sx\\'" ))
+;; }}
+
+
+;; {{ Rename function&variable name
+(defvar my-web-mode-element-rename-previous-tag nil
+  "Used by `my-rename-thing-at-point'.")
+
+(defun my-rename-thing-at-point (&optional n)
+  "Rename thing at point.
+If N > 0 and in html, repeating previous tag name operation.
+If N > 0 and in js, only occurrences in current N lines are renamed."
+  (interactive "P")
+  (cond
+   ((eq major-mode 'web-mode)
+    (unless (and n my-web-mode-element-rename-previous-tag)
+      (setq my-web-mode-element-rename-previous-tag (read-string "New tag name? ")))
+    (web-mode-element-rename my-web-mode-element-rename-previous-tag))
+
+   ((derived-mode-p 'js2-mode)
+    ;; use `js2-mode' parser, much smarter and works in any scope
+    (js2hl-rename-thing-at-point n))
+
+   ((memq major-mode '(tsx-ts-mode typescript-ts-mode))
+    (call-interactively #'tsr-rename))
+
+   (t
+    (message "Only used in `web-mode', `js2-mode', or major modes using tree-sitter."))))
+;; }}
 
 (provide 'init-misc)
 ;;; init-misc.el ends here

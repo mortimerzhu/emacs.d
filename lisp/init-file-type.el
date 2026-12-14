@@ -1,12 +1,14 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
+;;; Code:
+
 ;;; {{ shell and conf
 (my-add-auto-mode 'conf-mode
                   "\\.[^b][^a][a-zA-Z]*rc\\'"
+                  "zathurarc\\'"
                   "\\.aspell\\.en\\.pws\\'"
                   "\\.i3/config-base\\'"
-                  "\\.config/systemd/user/.*\\.service\\'"
-                  "\\mimeapps\\.list\\'"
+                  "\\.config/systemd/user/.*\\.\\(service\\|timer\\)\\'"
                   "\\mimeapps\\.list\\'"
                   "\\.editorconfig\\'"
                   "\\.meta\\'"
@@ -40,7 +42,6 @@
 ;; {{ perl
 ;; Use cperl-mode instead of the default perl-mode
 (my-add-auto-mode 'cperl-mode
-                  "\\.\\([pP][Llm]\\|al\\)\\'"
                   "\\.\\([pP][Llm]\\|al\\)\\'")
 
 (my-add-interpreter-mode 'cperl-mode "perl5?\\|minperl")
@@ -48,6 +49,8 @@
 
 (my-add-auto-mode 'text-mode
                   "TAGS\\'"
+                  "tags\\'"
+                  "\\.bash_history\\'"
                   "\\.pyim\\'"
                   "\\.ctags\\'")
 
@@ -62,7 +65,7 @@
                   "\\.gradle\\'" )
 
 (my-add-auto-mode 'sh-mode
-                  "\\.bash\\(_profile\\|_history\\|rc\\.local\\|rc\\)?\\'"
+                  "\\.bash\\(_profile\\|rc\\.local\\|rc\\)?\\'"
                   "\\.z?sh\\'")
 
 (my-add-auto-mode 'cmake-mode
@@ -90,11 +93,9 @@
 ;; epub
 (my-add-auto-mode 'nov-mode "\\.epub\\'")
 
-(my-add-auto-mode 'octave-mode "\\.m\\'")
-
 ;; {{ web/html
 (my-add-auto-mode 'web-mode
-                  "\\.\\(cmp\\|app\\|page\\|component\\|wp\\|vue\\|tmpl\\|php\\|module\\|inc\\|hbs\\|tpl\\|[gj]sp\\|as[cp]x\\|erb\\|mustache\\|djhtml\\|ftl\\|[rp]?html?\\|xul?\\|eex?\\|xml?\\|jst\\|ejs\\|erb\\|rbxlx\\|plist\\)\\'")
+                  "\\.\\(cmp\\|app\\|page\\|component\\|wp\\|vue\\|tmpl\\|php\\|module\\|inc\\|hbs\\|tpl\\|[gj]sp\\|as[cp]x\\|mustache\\|djhtml\\|ftl\\|[rp]?html?\\|xul?\\|eex?\\|xml\\|jst\\|ejs\\|erb\\|rbxlx\\|plist\\|tsx\\)\\'")
 ;; }}
 
 (my-add-auto-mode 'dockerfile-mode
@@ -105,29 +106,23 @@
 
 ;; {{js
 (my-add-auto-mode 'js-mode
-                  "\\.ja?son\\'"
+                  "\\.ja?sonc?\\'"
                   "\\.pac\\'"
                   "\\.jshintrc\\'")
 
-(cond
- ((not *no-memory*)
-  ;; javascript
-  (my-add-auto-mode 'js2-mode "\\.m?js\\(\\.erb\\)?\\'")
-  ;; JSX
-  (my-add-auto-mode 'rjsx-mode
-                    "\\.[tj]sx\\'"
+;; javascript
+(my-add-auto-mode 'js2-mode "\\.m?js\\(\\.erb\\)?\\'")
+;; JSX
+(my-add-auto-mode 'rjsx-mode
+                    "\\.[j]sx\\'"
                     "components\\/.*\\.js\\'")
-  ;; mock file
-  (my-add-auto-mode 'js-mode "\\.mock.js\\'")
-  (my-add-interpreter-mode 'js2-mode "node"))
- (t
-  (my-add-auto-mode 'js-mode
-                    "\\.js\\(\\.erb\\)?\\'"
-                    "\\.babelrc\\'")))
+;; mock file
+(my-add-auto-mode 'js-mode "\\.mock.js\\'")
+(my-add-interpreter-mode 'js2-mode "node")
 
 (my-add-auto-mode 'typescript-mode "\\.ts\\'")
 
-(my-add-auto-mode 'lua-mode "\\.lua\\'")
+(my-add-auto-mode 'lua-mode "\\.luau?\\'")
 
 (my-add-auto-mode 'markdown-mode "\\.\\(m[k]d\\|markdown\\)\\'")
 
@@ -136,8 +131,6 @@
 ;; python
 (my-add-interpreter-mode 'python-mode "python")
 
-;; roblox studio
-(my-add-auto-mode 'roblox-mode "\\.rbxlx\\'")
 ;; }}
 
 ;; `css-mode' has better imenu support and won't force flymake to create rubbish files.
@@ -145,3 +138,4 @@
 (my-add-auto-mode 'css-mode "\\.scss\\'")
 
 (provide 'init-file-type)
+;;; init-file-type.el ends here

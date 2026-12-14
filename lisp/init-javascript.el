@@ -1,5 +1,7 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
+;;; Code:
+
 (setq-default js2-use-font-lock-faces t
               js2-mode-must-byte-compile nil
               ;; {{ comment indention in modern frontend development
@@ -21,40 +23,9 @@
   ;; '$' is part of variable name like '$item'
   (modify-syntax-entry ?$ "w" js-mode-syntax-table))
 
-(defun my-validate-json-or-js-expression (&optional not-json-p)
-  "Validate buffer or select region as JSON.
-If NOT-JSON-P is not nil, validate as Javascript expression instead of JSON."
-  (interactive "P")
-  (let* ((json-exp (if (region-active-p) (my-selected-str)
-                     (my-buffer-str)))
-         (jsbuf-offet (if not-json-p 0 (length "var a=")))
-         errs
-         first-err
-         (first-err-pos (if (region-active-p) (region-beginning) 0)))
-    (unless not-json-p
-      (setq json-exp (format "var a=%s;"  json-exp)))
-    (with-temp-buffer
-      (insert json-exp)
-      (my-ensure 'js2-mode)
-      (js2-parse)
-      (setq errs (js2-errors))
-      (cond
-       ((not errs)
-        (message "NO error found. Good job!"))
-       (t
-        ;; yes, first error in buffer is the last element in errs
-        (setq first-err (car (last errs)))
-        (setq first-err-pos (+ first-err-pos (- (cadr first-err) jsbuf-offet)))
-        (message "%d error(s), first at buffer position %d: %s"
-                 (length errs)
-                 first-err-pos
-                 (js2-get-msg (caar first-err))))))
-    (if first-err (goto-char first-err-pos))))
-
-(defun my-print-json-path (&optional hardcoded-array-index)
-  "Print the path to the JSON value under point, and save it in the kill ring.
-If HARDCODED-ARRAY-INDEX provided, array index in JSON path is replaced with it."
-  (interactive "P")
+(defun my-print-json-path ()
+  "Print the path to the JSON value under point, and save it in the kill ring."
+  (interactive)
   (cond
    ((memq major-mode '(js2-mode))
     (js2-print-json-path hardcoded-array-index))
@@ -88,10 +59,6 @@ If HARDCODED-ARRAY-INDEX provided, array index in JSON path is replaced with it.
     ;; if use node.js we need nice output
     (js2-imenu-extras-mode)
     (setq mode-name "JS2")
-    ;; counsel/ivy is more generic and powerful for refactoring
-    ;; js2-mode has its own syntax linter
-
-   ;; call js-doc commands through `counsel-M-x'!
 
     ;; @see https://github.com/mooz/js2-mode/issues/350
     (setq forward-sexp-function nil)))
@@ -126,7 +93,7 @@ INDENT-SIZE decide the indentation level.
              (t
               2))))
     ;; do it!
-    (run-cmd-and-replace-region (concat executable
+    (my-run-cmd-and-replace-region (concat executable
                                         " --stdin "
                                         " --jslint-happy --brace-style=end-expand --keep-array-indentation "
                                         (format " --indent-size=%d " indent-size)))))
@@ -134,6 +101,7 @@ INDENT-SIZE decide the indentation level.
 
 ;; {{ js-comint
 (defun my-js-clear-send-buffer ()
+  "Send current buffer to javascript shell."
   (interactive)
   (js-comint-clear)
   (js-comint-send-buffer))
@@ -204,24 +172,5 @@ INDENT-SIZE decide the indentation level.
                 "util" ; Keysnail
                 "utag"))
 
-(defun my-typescript-beginning-of-defun-hack (orig-func &rest args)
-  "Overwrite typescript beginning detection."
-  (ignore orig-func)
-  (ignore args)
-  (when (my-use-tags-as-imenu-function-p)
-    (let* ((closest (my-closest-imenu-item)))
-      (when closest
-        (imenu closest)))))
-(advice-add 'typescript-beginning-of-defun :around #'my-typescript-beginning-of-defun-hack)
-
-;; {{ typescript
-(defun typescript-mode-hook-setup ()
-  "Set up `typescript-mode'."
-  (when (my-use-tags-as-imenu-function-p)
-    ;; use ctags to calculate imenu items
-    (setq imenu-create-index-function
-          'counsel-etags-imenu-default-create-index-function)))
-(add-hook 'typescript-mode-hook 'typescript-mode-hook-setup)
-;; }}
-
 (provide 'init-javascript)
+;;; init-javascript.el ends here

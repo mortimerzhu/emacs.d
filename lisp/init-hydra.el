@@ -1,43 +1,51 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
+;;; Code:
+
 ;; @see https://github.com/abo-abo/hydra
 ;; color could: red, blue, amaranth, pink, teal
 
 ;; use similar key bindings as init-evil.el
 (defhydra my-hydra-launcher (:color blue)
   "
-^Misc^                    ^Study^                    ^Emms^
--------------------------------------------------------------------
-[_ss_] Save workgroup     [_vv_] Pronounce word      [_R_] Random
-[_ll_] Load workgroup     [_W_] Big word list        [_n_] Next
-[_B_] New bookmark        [_vi_] Play word's video   [_p_] Previous
-[_m_] Goto bookmark       [_im_] Image of word       [_P_] Pause
+^Misc^                    ^Study^                    ^Emms^         ^Auto Yasnippet^
+----------------------------------------------------------------------------------------------
+[_ss_] Save workgroup     [_vv_] Pronounce word      [_R_] Random   [_ac_] Create
+[_ll_] Load workgroup     [_W_] Big word list        [_n_] Next     [_ae_] Expand (C-])
+[_B_] New bookmark        [_vi_] Play word's video   [_p_] Previous [_ah_] Expand from history
+[_m_] Goto bookmark       [_im_] Image of word       [_P_] Pause    [_ad_] Delete from history
 [_bb_] Switch Gnus buffer [_w_] Select big word      [_S_] Stop
 [_e_] Erase buffer        [_s1_] Pomodoro tiny task  [_O_] Open
-[_r_] Erase this buffer   [_s2_] Pomodoro big task   [_L_] Playlist
+[_r_] Erase this buffer   [_s2_] Pomodoro task       [_L_] Playlist
 [_f_] Recent file         [_st_] Pomodoro stop       [_K_] Search
-[_d_] Recent directory    [_sr_] Pomodoro resume     [_F_] filter
-[_z_] Jump around (z.sh)  [_sp_] Pomodoro pause      [_E_] replay
-[_bh_] Bash history       [_as_] Ascii table
-[_hh_] Favorite theme     [_T_] Typewriter on/off
-[_hr_] Random theme       [_V_] Old typewriter
-[_ka_] Kill other buffers
+[_d_] Recent directory    [_sp_] Pomodoro pause      [_F_] Filter
+[_z_] Jump around (z.sh)  [_sb_] Pomodoro break      [_E_] Replay
+[_bh_] Bash history       [_T_] Typewriter on/off
+[_hh_] Favorite theme     [_V_] Old typewriter
+[_ka_] Kill other buffers [_as_] Ascii table
+[_ca_] Call `org-capture'
 [_ii_] Imenu
 [_id_] Insert date string
 [_aa_] Adjust subtitle
+[_tt_] Format code
 [_q_] Quit
 "
+  ("ac" aya-create)
+  ("ae" my-aya-expand)
+  ("ah" my-aya-expand-from-history)
+  ("ad" aya-delete-from-history)
   ("aa" my-srt-offset-subtitles-from-point)
+  ("tt" apheleia-format-buffer)
   ("B" my-bookmark-set)
   ("m" my-bookmark-goto)
-  ("f" my-counsel-recentf)
+  ("f" my-recentf)
   ("d" my-recent-directory)
   ("bh" my-insert-bash-history)
   ("hh" my-random-favorite-color-theme)
-  ("hr" my-random-healthy-color-theme)
-  ("ii" my-counsel-imenu)
+  ("ii" imenu)
   ("ka" my-kill-all-but-current-buffer)
   ("id" my-insert-date)
+  ("ca" org-capture)
   ("as" my-ascii-table)
   ("ss" wg-create-workgroup)
   ("ll" wg-open-workgroup)
@@ -47,12 +55,12 @@
   ("T" my-toggle-typewriter)
   ("V" twm/toggle-sound-style)
 
-  ;; {{pomodoro
-  ("s1" (pomodoro-start 15))
-  ("s2" (pomodoro-start 60))
-  ("st" pomodoro-stop)
-  ("sr" pomodoro-resume)
-  ("sp" pomodoro-pause)
+  ;; {{ pomodoro
+  ("s1" (tmr 15 "Tiny task"))
+  ("s2" (tmr 25 "Standard task"))
+  ("sb" (tmr 5 "Break"))
+  ("st" tmr-cancel)
+  ("sp" tmr-toggle-pause)
   ;; }}
 
   ;; {{emms
@@ -79,6 +87,7 @@
 ;; Because in message-mode/article-mode we've already use `y' as hotkey
 (global-set-key (kbd "C-c C-y") 'my-hydra-launcher/body)
 (defun org-mode-hook-hydra-setup ()
+  "Set up hydra for org file."
   (local-set-key (kbd "C-c C-y") 'my-hydra-launcher/body))
 (add-hook 'org-mode-hook 'org-mode-hook-hydra-setup)
 
@@ -96,10 +105,11 @@
     ("n" diff-file-next)
     ("q" nil)))
 (defun ffip-diff-mode-hook-hydra-setup ()
+  "Set up hydra for `ffip-diff-mode'."
   (local-set-key (kbd "C-c C-y") 'my-hydra-diff/body))
 (add-hook 'ffip-diff-mode-hook 'ffip-diff-mode-hook-hydra-setup)
 
-;; gnus-summary-mode
+;; Setup for `gnus-summary-mode'
 (with-eval-after-load 'gnus-sum
   (defhydra my-hydra-gnus-summary (:color blue)
     "
@@ -139,7 +149,7 @@
 [_o_] Save attachment        [_F_] Forward
 [_v_] Play video/audio       [_r_] Reply
 [_d_] CLI to download stream [_R_] Reply with original
-[_b_] Open external browser  [_w_] Reply all (S w)
+[_B_] Open external browser  [_w_] Reply all (S w)
 [_;_] Click link/button      [_W_] Reply all with original (S W)
 [_b_] Switch Gnus buffer
 "
@@ -148,10 +158,10 @@
     ("R" gnus-article-reply-with-original)
     ("w" gnus-summary-wide-reply)
     ("W" gnus-article-wide-reply-with-original)
-    ("o" (lambda () (interactive) (let* ((file (gnus-mime-save-part))) (when file (copy-yank-str file)))))
-    ("v" my-browser-open-with-mplayer)
+    ("o" (lambda () (interactive) (let* ((file (gnus-mime-save-part))) (when file (my-copy-yank-str file)))))
+    ("v" my-browser-open-with-media-player)
     ("d" my-browser-download-rss-stream)
-    ("b" my-browser-open-link-or-image-or-url)
+    ("B" my-browser-open-link-or-image-or-url)
     (";" eww-lnum-follow)
     ("b" dianyou-switch-gnus-buffer)
     ("q" nil))
@@ -168,7 +178,7 @@
 [_b_] Switch Gnus buffer
 [_i_] Insert email address
 "
-    ("c" counsel-bbdb-complete-mail)
+    ("c" bbdb-complete-mail)
     ("a" mml-attach-file)
     ("s" message-send-and-exit)
     ("b" dianyou-switch-gnus-buffer)
@@ -178,6 +188,7 @@
     ("q" nil)))
 
 (defun message-mode-hook-hydra-setup ()
+  "Set up hydra for `message-mode'."
   (local-set-key (kbd "C-c C-y") 'my-hydra-message/body))
 (add-hook 'message-mode-hook 'message-mode-hook-hydra-setup)
 
@@ -218,12 +229,13 @@
                           (format "%s-%s-%s.mp3" (file-name-base video-file) start total)))))
       (shell-command (concat cmd " &"))))
 
-  (defun my-extract-mkv-subtitle ()
-    "Use mkvtoolnix to extract mkv subtitle."
-    (interactive)
+  (defun my-extract-mkv-subtitle (&optional lang-p)
+    "Use mkvtoolnix to extract mkv subtitle with LANG-P."
+    (interactive "P")
     (let* ((file (file-name-nondirectory (dired-file-name-at-point)))
            (ext (file-name-extension file))
            (default-directory (file-name-directory (dired-file-name-at-point)))
+           (lang "eng")
            trunks
            track-number)
       (cond
@@ -242,9 +254,11 @@
                       trunks))
         ;; If there is more than one subtitle, process English track only
         (when (> (length trunks) 1)
+          (when lang-p
+            (setq lang (read-string "Please input language code (eng, spa ...): ")))
           (setq trunks (cl-remove-if-not
                         (lambda (trunk)
-                          (string-match "Language: eng" trunk))
+                          (string-match (concat "Language: " lang) trunk))
                         trunks)))
         (when (and (> (length trunks) 0)
                    (string-match "Track number: \\([0-9]+\\)" (car trunks)))
@@ -277,7 +291,7 @@
     (let* ((audio-file (file-name-nondirectory (dired-file-name-at-point)))
            (base (file-name-base audio-file))
            (ext (file-name-extension audio-file) )
-           (cmd (format "mplayer -quiet \"%s\" \"%s\""
+           (cmd (format "mpv -quiet \"%s\" \"%s\""
                         audio-file
                         (concat base "." (if (string= ext "mp3") "wav" "mp3")))))
       (my-async-shell-command cmd)))
@@ -287,22 +301,21 @@
       (when (file-directory-p file-name)
         (setq file-name (directory-file-name file-name)))
       (message "%s => clipboard & yank ring"
-               (copy-yank-str (funcall fn file-name)))))
+               (my-copy-yank-str (funcall fn file-name)))))
   (defhydra my-hydra-dired (:color blue)
     "
 ^Misc^                      ^File^              ^Copy Info^
 -----------------------------------------------------------------
 [_vv_] Video => Mp3        [_R_] Move           [_pp_] Path
 [_aa_] Record by mp3       [_cf_] New           [_nn_] Name
-[_zz_] Play wav&mp3        [_rr_] Rename        [_bb_] Base name
+[_zz_] Play wav&mp3        [_rr_] Edit names    [_bb_] Base name
 [_sa_] Fetch subtitle(s)   [_C_]  Copy          [_dd_] directory
 [_se_] Extract subtitle    [_rb_] Change base
-[_aa_] Recording Wav       [_df_] Diff 2 files
-[_ee_] Mkv => Srt          [_ff_] Find
-[_+_] Create directory     [_du_] File usage
-[_mp_] Mplayer extra opts
+[_ee_] Mkv => Srt          [_df_] Diff 2 files
+[_+_] Create directory     [_ff_] Find
+[_mp_] Media Player opts   [_du_] File usage
 "
-    ("mp" my-mplayer-setup-extra-opts)
+    ("mp" my-media-player-opts-setup)
     ("sa" shenshou-download-subtitle)
     ("se" shenshou-extract-subtitle-from-zip)
     ("pp" (my-copy-file-info 'file-truename))
@@ -327,6 +340,7 @@
     ("q" nil)))
 
 (defun dired-mode-hook-hydra-setup ()
+  "Set up hydra for `dired-mode'."
   (local-set-key (kbd "y") 'my-hydra-dired/body))
 (add-hook 'dired-mode-hook 'dired-mode-hook-hydra-setup)
 ;; }}
@@ -370,7 +384,7 @@ _i_ indent-tabs-mode:   %`indent-tabs-mode
 
 ;; helpers from https://github.com/abo-abo/hydra/blob/master/hydra-examples.el
 (defun hydra-move-split-left (arg)
-  "Move window split left."
+  "Move window split left with ARG."
   (interactive "p")
   (if (let* ((windmove-wrap-around))
         (windmove-find-other-window 'right))
@@ -378,7 +392,7 @@ _i_ indent-tabs-mode:   %`indent-tabs-mode
     (enlarge-window-horizontally arg)))
 
 (defun hydra-move-split-right (arg)
-  "Move window split right."
+  "Move window split right with ARG."
   (interactive "p")
   (if (let* ((windmove-wrap-around))
         (windmove-find-other-window 'right))
@@ -386,7 +400,7 @@ _i_ indent-tabs-mode:   %`indent-tabs-mode
     (shrink-window-horizontally arg)))
 
 (defun hydra-move-split-up (arg)
-  "Move window split up."
+  "Move window split up with ARG."
   (interactive "p")
   (if (let* ((windmove-wrap-around))
         (windmove-find-other-window 'up))
@@ -394,7 +408,7 @@ _i_ indent-tabs-mode:   %`indent-tabs-mode
     (shrink-window arg)))
 
 (defun hydra-move-split-down (arg)
-  "Move window split down."
+  "Move window split down with ARG."
   (interactive "p")
   (if (let* ((windmove-wrap-around))
         (windmove-find-other-window 'up))
@@ -420,9 +434,9 @@ _SPC_ cancel _o_nly this     _d_elete
   ("w" hydra-move-split-down)
   ("e" hydra-move-split-up)
   ("r" hydra-move-split-right)
-  ("b" ivy-switch-buffer)
-  ("f" counsel-find-file)
-  ("F" follow-mode)
+  ("b" switch-buffer)
+  ("f" find-file)
+  ("F" my-single-window-and-toggle-follow-mode)
   ("a" (ace-window 1))
   ("v" (lambda ()
          (interactive)
@@ -448,29 +462,29 @@ _SPC_ cancel _o_nly this     _d_elete
 
 ;; {{ git-gutter, @see https://github.com/abo-abo/hydra/wiki/Git-gutter
 (defhydra my-hydra-git (:body-pre
-                     (progn
-                       (git-gutter-mode 1)
-                       (setq git-link-use-commit t))
-                     :after-exit (setq git-link-use-commit nil)
-                     :color blue)
-"
+                        (progn
+                          (git-gutter-mode 1)
+                          (setq git-link-use-commit t))
+                        :after-exit (setq git-link-use-commit nil)
+                        :color blue)
+  "
 Git:
 [_dd_] Diff               [_ri_] Rebase closest
 [_dc_] Diff staged        [_s_] Show commit
 [_dr_] Diff range         [_rr_] Reset gutter
 [_au_] Add modified       [_rh_] Gutter => HEAD
 [_cc_] Commit             [_l_] Log selected/file
-[_ca_] Amend              [_b_] Branches
+[_ca_] Amend              [_b_] Branch&Ref
 [_ja_] Amend silent       [_k_] Git commit link
 [_tt_] Stash              [_Q_] Quit gutter
 [_ta_] Apply stash        [_cr_] Cherry pick from reflog
-[_f_] Find file in commit
-
+[_f_] Find file in commit [_g_] Status
+[_nn_] New commit
+[_na_] Amend commit
 "
   ("ri" my-git-rebase-interactive)
   ("rr" my-git-gutter-reset-to-default)
   ("rh" my-git-gutter-reset-to-head-parent)
-  ("cb" my-git-current-branch)
   ("s" my-git-show-commit)
   ("l" magit-log-buffer-file)
   ("b" magit-show-refs)
@@ -527,6 +541,7 @@ _b_ bindings
 _c_ char
 _C_ coding system
 _f_ function
+_g_ category
 _i_ input method
 _k_ key briefly
 _K_ key
@@ -545,7 +560,7 @@ _v_ variable
 _w_ where is something defined
 "
   ("b" describe-bindings)
-  ("C" describe-categories)
+  ("g" describe-categories)
   ("c" describe-char)
   ("C" describe-coding-system)
   ("f" describe-function)

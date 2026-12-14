@@ -1,39 +1,15 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
-;; Like "init-misc.el", the difference is this file is always loaded
+;; Like "init-misc.el", but this file is always loaded
 
-(defun my-multi-purpose-grep (n)
-  "Run different grep from N."
-  (interactive "P")
-  (cond
-   ((not n)
-    (counsel-etags-grep))
-   ((= n 1)
-    ;; grep references of current web component
-    ;; component could be inside styled-component like `const c = styled(Comp1)`
-    (let* ((fb (file-name-base buffer-file-name)))
-      (when (string= "index" fb)
-        (setq fb (file-name-base (directory-file-name (file-name-directory (directory-file-name buffer-file-name))))))
-        (counsel-etags-grep (format "(<%s( *$| [^ ])|styled\\\(%s\\))" fb fb))))
-   ((= n 2)
-    ;; grep web component attribute name
-    (counsel-etags-grep (format "^ *%s[=:]" (or (thing-at-point 'symbol)
-                                                (read-string "Component attribute name?")))))
-   ((= n 3)
-    ;; grep current file name
-    (counsel-etags-grep (format ".*%s" (file-name-nondirectory buffer-file-name))))
-   ((= n 4)
-    ;; grep js files which is imported
-    (counsel-etags-grep (format "from .*%s('|\\\.js');?"
-                                (file-name-base (file-name-nondirectory buffer-file-name)))))))
+;;; Code:
 
 (defun my-grep-pinyin-in-current-directory ()
-  "Grep pinyin in current directory."
+  "Grep pinyin (no english) in current directory."
   (interactive)
   ;; grep Chinese using pinyinlib.
-  ;; In ivy filter, trigger key must be pressed before filter chinese
-  (my-ensure 'counsel-etags)
-  (let* ((counsel-etags-convert-grep-keyword
+  (my-ensure 'fastctags)
+  (let* ((fastctags-convert-grep-keyword
           (lambda (keyword)
             (cond
              ((> (length keyword) 0)
@@ -42,11 +18,28 @@
               (pinyinlib-build-regexp-string keyword t nil t))
              (t
               keyword)))))
-    (counsel-etags-grep-current-directory)))
+    (fastctags-grep-current-directory)))
+
+(defun my-grep-pinyin-in-project ()
+  "Grep pinyin (no english) in project."
+  (interactive)
+  ;; grep Chinese using pinyinlib.
+  (my-ensure 'fastctags)
+  (let* ((fastctags-convert-grep-keyword
+          (lambda (keyword)
+            (cond
+             ((> (length keyword) 0)
+              (my-ensure 'pinyinlib)
+              ;; only grep simplified Chinese
+              (pinyinlib-build-regexp-string keyword t nil t))
+             (t
+              keyword)))))
+    (fastctags-grep)))
 
 ;; {{ narrow region
 (defun narrow-to-region-indirect-buffer-maybe (start end use-indirect-buffer)
-  "Indirect buffer could multiple widen on same file."
+  "Indirect buffer could multiple widen on same file.
+Text from START to END is narrowed with USE-INDIRECT-BUFFER flag."
   (if (region-active-p) (deactivate-mark))
   (if use-indirect-buffer
       (with-current-buffer (clone-indirect-buffer
@@ -61,9 +54,8 @@
       (narrow-to-region start end)))
 
 ;; @see https://www.reddit.com/r/emacs/comments/988paa/emacs_on_windows_seems_lagging/
-(unless *no-memory*
-  ;; speed up font rendering for special characters
-  (setq inhibit-compacting-font-caches t))
+;; speed up font rendering for special characters
+(setq inhibit-compacting-font-caches t)
 
 ;; @see https://gist.github.com/mwfogleman/95cc60c87a9323876c6c
 ;; fixed to behave correctly in org-src buffers; taken from:
@@ -92,10 +84,11 @@ If USE-INDIRECT-BUFFER is t, use `indirect-buffer' to hold widen content."
    ;; narrow to specific org element
    ((derived-mode-p 'org-mode)
     (cond
-     ((ignore-errors (org-edit-src-code)) t)
+     ((ignore-errors (org-edit-src-code) t))
      ((ignore-errors (org-narrow-to-block) t))
      ((ignore-errors (org-narrow-to-element) t))
-     (t (org-narrow-to-subtree))))
+     (t
+      (org-narrow-to-subtree))))
 
    ((derived-mode-p 'diff-mode)
     (let* (b e)
@@ -115,30 +108,8 @@ If USE-INDIRECT-BUFFER is t, use `indirect-buffer' to hold widen content."
    (t (error "Please select a region to narrow to"))))
 ;; }}
 
-(defun my-swiper (&optional other-source)
-  "Search current file.
-If OTHER-SOURCE is 1, get keyword from clipboard.
-If OTHER-SOURCE is 2, get keyword from `kill-ring'."
-  (interactive "P")
-  (let* ((keyword (cond
-                   ((eq 1 other-source)
-                    (cliphist-select-item))
-                   ((eq 2 other-source)
-                    (my-select-from-kill-ring 'identity))
-                   ((region-active-p)
-                    (my-selected-str)))))
-    ;; `swiper--re-builder' read from `ivy-re-builders-alist'
-    ;; more flexible
-    (swiper keyword)))
-
-(defun my-swiper-hack (&optional arg)
-  "Undo region selection before swiper.  ARG is ignored."
-  (ignore arg)
-  (if (region-active-p) (deactivate-mark)))
-(advice-add 'swiper :before #'my-swiper-hack)
-
 (with-eval-after-load 'shellcop
-  (setq shellcop-string-search-function 'swiper))
+  (setq shellcop-string-search-function 'consult-line))
 
 (with-eval-after-load 'cliphist
   (defun cliphist-routine-before-insert-hack (&optional arg)
@@ -202,26 +173,6 @@ If OTHER-SOURCE is 2, get keyword from `kill-ring'."
                 try-expand-dabbrev-from-kill))
 (global-set-key (kbd "M-/") 'hippie-expand)
 
-(defun my-compile (&optional arg)
-  "Call `compile' command with ARG."
-  (interactive "P")
-  (when arg
-    ;; prepare extra option and cc it to `kill-ring'
-    (my-ensure 'which-func)
-    (let* ((extra-opt (which-function)))
-      (setq extra-opt (replace-regexp-in-string "tdd\\.it\\." "" extra-opt))
-
-      (cond
-       ;; jest unit test
-       ((and buffer-file-name (string-match "\\.[tj]s$" buffer-file-name))
-        (setq extra-opt (format " -t \"%s\" " extra-opt)))
-
-       ;; do nothing
-       (t
-        (setq extra-opt (format "\"%s\" " extra-opt))))
-      (if extra-opt (kill-new extra-opt))))
-  (call-interactively 'compile))
-
 ;; {{ eacl - emacs auto complete line(s)
 (global-set-key (kbd "C-x C-l") 'eacl-complete-line-from-buffer-or-project)
 (global-set-key (kbd "C-c C-l") 'eacl-complete-line-from-buffer)
@@ -250,7 +201,7 @@ If OTHER-SOURCE is 2, get keyword from `kill-ring'."
   "Switch to built in or 3rd party shell."
   (interactive)
   (cond
-   ((or (display-graphic-p) (daemonp))
+   ((display-graphic-p)
     (my-switch-to-builtin-shell))
    (t
     (suspend-frame))))
@@ -292,7 +243,7 @@ If OTHER-SOURCE is 2, get keyword from `kill-ring'."
   (setq show-paren-delay 0.5))
 
 ;; {{ Make emacs know ssh-agent
-(unless *win64*
+(unless my-win64-p
   ;; package exec-path-from-shell uses some Linux only cli tool
   (my-run-with-idle-timer 2
                           (lambda ()
@@ -314,6 +265,20 @@ If OTHER-SOURCE is 2, get keyword from `kill-ring'."
   ;; better performance and security
   (setq ffap-machine-p-known 'reject))
 
+(defun my-native-comp-info ()
+  "Display Emacs native compilation information and copy it to the kill ring."
+  (interactive)
+  (let ((info (list
+               :emacs-version emacs-version
+               :native-comp (native-comp-available-p)
+               :jit-enabled native-comp-jit-compilation
+               :eln-path native-comp-eln-load-path
+               :eln-version-dir
+               (and (boundp 'comp-native-version-dir) comp-native-version-dir)
+               :emacs-dir user-emacs-directory)))
+    (let ((output (pp-to-string info)))
+      (message "%s" output)
+      (kill-new output))))
 (provide 'init-essential)
 
 ;; Local Variables:

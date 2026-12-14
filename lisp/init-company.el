@@ -1,5 +1,7 @@
 ;; -*- coding: utf-8; lexical-binding: t; -*-
 
+;;; Code:
+
 (add-hook 'after-init-hook 'global-company-mode)
 
 ;; evil has already integrated company-mode, see evil-integration.el
@@ -9,7 +11,7 @@
 
 (defvar my-company-zero-key-for-filter nil
   "If t, pressing 0 calls `company-filter-candidates' per company's status.
-If `my-company-select-by-number-p' is nil, this flag is ignored. ")
+If `my-company-select-by-number-p' is nil, this flag is ignored.")
 
 (with-eval-after-load 'company
 
@@ -45,9 +47,9 @@ In that case, insert the number."
           '(my-company-number)))
 
   ;; @see https://github.com/company-mode/company-mode/issues/348
-  (company-statistics-mode)
+  (company-prescient-mode)
+
   (push 'company-cmake company-backends)
-  (push 'company-c-headers company-backends)
   ;; can't work with TRAMP
   (setq company-backends (delete 'company-ropemacs company-backends))
 
@@ -64,9 +66,9 @@ In that case, insert the number."
   ;; characters "/ ) . , ;"to trigger auto commit
   (setq company-auto-commit-chars '(92  41 46 44 59))
 
-  ;; company-ctags is much faster out of box. No further optimiation needed
-  (unless (featurep 'company-ctags) (local-require 'company-ctags))
-  (company-ctags-auto-setup)
+  ;; fastctags is much faster out of box
+  (unless (featurep 'fastctags) (local-require 'fastctags))
+  (fastctags-auto-setup)
 
   ;; (setq company-backends (delete 'company-capf company-backends))
 
@@ -82,7 +84,7 @@ In that case, insert the number."
         company-idle-delay 0.2
         company-clang-insert-arguments nil
         company-require-match nil
-        company-ctags-ignore-case t ; I use company-ctags instead
+        fastctags-complete-ignore-case-p t ; I use fastctags
         ;; @see https://github.com/company-mode/company-mode/issues/146
         company-tooltip-align-annotations t)
 
@@ -99,13 +101,15 @@ In that case, insert the number."
         '(not
           eshell-mode
           comint-mode
+          shell-mode
           erc-mode
           gud-mode
           rcirc-mode
           minibuffer-inactive-mode)))
 
 (defun my-company-ispell-available-hack (orig-func &rest args)
-    ;; in case evil is disabled
+    "Only activate auto complete in text file and comment of code file.
+ORIG-FUNC and ARGS are used."
     (my-ensure 'evil-nerd-commenter)
     (cond
      ((and (derived-mode-p 'prog-mode)
@@ -147,7 +151,7 @@ In that case, insert the number."
   (setq ispell-look-p nil))
 
 (defun my-company-ispell-setup ()
-  ;; @see https://github.com/company-mode/company-mode/issues/50
+  "Make sure ispell backend is loaded and set up."
   (when (boundp 'company-backends)
     (make-local-variable 'company-backends)
     (push 'company-ispell company-backends)
@@ -169,3 +173,4 @@ In that case, insert the number."
 ;; }}
 
 (provide 'init-company)
+;;; init-company.el ends here
